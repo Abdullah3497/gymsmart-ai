@@ -1,0 +1,220 @@
+import mongoose from 'mongoose';
+import { Gym, GymInquiry, MembershipPlan } from '../models/index.js';
+import { AppError } from '../utils/AppError.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { logActivity } from '../services/activity.js';
+import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
+
+const PUBLIC_GYM_SELECT =
+  'name slug tagline description phone whatsappNumber email address city openingHours logoUrl facilities services publicEnabled';
+
+function formatWhatsAppLinkNumber(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (digits.startsWith('03') && digits.length === 11) return `92${digits.slice(1)}`;
+  if (digits.length === 10 && digits.startsWith('3')) return `92${digits}`;
+  return digits;
+}
+
+function serializePublicGym(gym) {
+  return {
+    _id: gym._id,
+    name: gym.name,
+    slug: gym.slug,
+    tagline: gym.tagline || '',
+    description: gym.description || '',
+    phone: gym.phone || '',
+    whatsappNumber: gym.whatsappNumber || gym.phone || '',
+    whatsappDigits: formatWhatsAppLinkNumber(gym.whatsappNumber || gym.phone || ''),
+    email: gym.email || '',
+    address: gym.address || '',
+    city: gym.city || '',
+    openingHours: gym.openingHours || '',
+    logoUrl: gym.logoUrl || '',
+    facilities: gym.facilities || [],
+    services: gym.services || [],
+  };
+}
+
+async function findPublicGym(identifier) {
+  const normalized = String(identifier || '').trim().toLowerCase();
+  if (!normalized) return null;
+  let gym = await Gym.findOne({ slug: normalized, publicEnabled: { $ne: false } }).select(PUBLIC_GYM_SELECT);
+  if (!gym && mongoose.isValidObjectId(identifier)) {
+    gym = await Gym.findOne({ _id: identifier, publicEnabled: { $ne: false } }).select(PUBLIC_GYM_SELECT);
+  }
+  return gym;
+}
+
+export const listPublicGyms = asyncHandler(async (_req, res) => {
+  const gyms = await Gym.find({ publicEnabled: { $ne: false } })
+    .select('name slug tagline city address openingHours logoUrl phone whatsappNumber')
+    .sort({ createdAt: -1 })
+    .limit(50);
+  res.json(
+    gyms
+      .filter((g) => g.slug)
+      .map((g) => ({
+        _id: g._id,
+        name: g.name,
+        slug: g.slug,
+        tagline: g.tagline || '',
+        city: g.city || '',
+        address: g.address || '',
+        openingHours: g.openingHours || '',
+        logoUrl: g.logoUrl || '',
+      }))
+  );
+});
+
+export const getPublicGym = asyncHandler(async (req, res) => {
+  const gym = await findPublicGym(req.params.slug);
+  if (!gym) throw new AppError('Gym storefront not found', 404);
+
+  const plans = await MembershipPlan.find({ gym: gym._id, isActive: true })
+    .select('name durationDays pricePkr description benefits')
+    .sort({ pricePkr: 1 });
+
+  res.json({
+    gym: serializePublicGym(gym),
+    plans,
+  });
+});
+
+export const publicChat = asyncHandler(async (req, res) => {
+  const gym = await findPublicGym(req.params.slug);
+  if (!gym) throw new AppError('Gym storefront not found', 404);
+
+  const message = String(req.body?.message || '').trim();
+  if (!message) throw new AppError('Please enter a question', 400);
+  if (message.length > 500) throw new AppError('Question must be 500 characters or fewer', 400);
+
+  const plans = await MembershipPlan.find({ gym: gym._id, isActive: true })
+    .select('name durationDays pricePkr description benefits')
+    .sort({ pricePkr: 1 });
+
+  const publicFacts = {
+    gym: serializePublicGym(gym),
+    plans: plans.map((plan) => ({
+      name: plan.name,
+      durationDays: plan.durationDays,
+      pricePkr: plan.pricePkr,
+      description: plan.description || '',
+      benefits: plan.benefits || [],
+    })),
+  };
+
+  if (!isGeminiConfigured()) {
+    return res.status(503).json({
+      message: geminiUnavailableMessage(),
+      suggestions: ['What membership plans do you offer?', 'What are your opening times?', 'How can I join?'],
+    });
+  }
+
+  const prompt = `You are a public gym website assistant.
+Answer only from the verified public facts JSON below.
+Never mention or infer members, payments, balances, attendance, staff, owner details, analytics, or private records.
+If a requested detail is not present, say that it is unavailable and suggest the contact information below or submitting an inquiry.
+Do not invent prices, facilities, timings, policies, or location details.
+Keep the answer concise and useful. Use PKR for prices.
+
+Verified public facts:
+${JSON.stringify(publicFacts)}
+
+Visitor question:
+${message}`;
+
+  try {
+    const answer = await generateText(prompt);
+    return res.json({
+      answer,
+      suggestions: [
+        'What are the membership fees?',
+        'What facilities do you have?',
+        'How can I join?',
+        'Where are you located?',
+      ],
+    });
+  } catch (error) {
+    return res.status(503).json({
+      message: error?.message || 'The assistant is temporarily unavailable. Please try again or submit an inquiry.',
+      suggestions: ['How can I join?', 'What membership plans do you offer?', 'What are your opening times?'],
+    });
+  }
+});
+
+export const submitInquiry = asyncHandler(async (req, res) => {
+  const gym = await findPublicGym(req.params.slug);
+  if (!gym) throw new AppError('Gym storefront not found', 404);
+
+  const { name, phone, email = '', message, interestedPlan } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanPhone = String(phone || '').trim();
+  const cleanMessage = String(message || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!cleanName || !cleanPhone || !cleanMessage) {
+    throw new AppError('Name, phone, and message are required', 400);
+  }
+  if (cleanName.length > 120 || cleanPhone.length > 40 || cleanMessage.length > 1000) {
+    throw new AppError('Inquiry fields exceed maximum length', 400);
+  }
+
+  let planId = null;
+  if (interestedPlan) {
+    if (!mongoose.isValidObjectId(interestedPlan)) {
+      throw new AppError('Selected plan is invalid', 400);
+    }
+    const plan = await MembershipPlan.findOne({ _id: interestedPlan, gym: gym._id, isActive: true }).select('_id');
+    if (!plan) throw new AppError('Selected plan not found for this gym', 404);
+    planId = plan._id;
+  }
+
+  const inquiry = await GymInquiry.create({
+    gym: gym._id,
+    name: cleanName,
+    phone: cleanPhone,
+    email: cleanEmail,
+    interestedPlan: planId,
+    message: cleanMessage,
+    status: 'new',
+  });
+
+  res.status(201).json({
+    ok: true,
+    inquiry: {
+      _id: inquiry._id,
+      name: inquiry.name,
+      status: inquiry.status,
+      createdAt: inquiry.createdAt,
+    },
+  });
+});
+
+export const listInquiries = asyncHandler(async (req, res) => {
+  const { status } = req.query;
+  const filter = { gym: req.gymId };
+  if (status && status !== 'all') filter.status = status;
+
+  const items = await GymInquiry.find(filter)
+    .populate('interestedPlan', 'name pricePkr durationDays')
+    .sort({ createdAt: -1 })
+    .limit(100);
+  res.json(items);
+});
+
+export const updateInquiryStatus = asyncHandler(async (req, res) => {
+  const { status } = req.body || {};
+  if (!['new', 'contacted', 'converted', 'closed'].includes(status)) {
+    throw new AppError('Invalid inquiry status', 400);
+  }
+  const inquiry = await GymInquiry.findOneAndUpdate(
+    { _id: req.params.id, gym: req.gymId },
+    { $set: { status } },
+    { new: true }
+  ).populate('interestedPlan', 'name pricePkr durationDays');
+  if (!inquiry) throw new AppError('Inquiry not found', 404);
+  await logActivity(req.gymId, req.user._id, `Updated inquiry status to ${status}`, 'GymInquiry', inquiry._id);
+  res.json(inquiry);
+});

@@ -1,0 +1,321 @@
+import bcrypt from 'bcryptjs';
+import {
+  ChatwootContact,
+  ChatwootConversation,
+  ChatwootMessage,
+  ChatwootSyncJob,
+  Gym,
+  Member,
+  Membership,
+  MembershipPlan,
+  Payment,
+  Attendance,
+  FollowUp,
+  OutboundMessage,
+} from '../models/index.js';
+import { AppError } from '../utils/AppError.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { escapeRegex } from '../middleware/validate.js';
+import { startOfGymDay } from '../utils/dates.js';
+import { logActivity } from '../services/activity.js';
+import { buildMembershipBalances, validateInitialPayment } from '../services/paymentLedger.js';
+import {
+  createMembershipForMember,
+  nextMemberCode,
+  syncExpiredMemberships,
+} from '../services/membershipService.js';
+
+export const listMembers = asyncHandler(async (req, res) => {
+  await syncExpiredMemberships(req.gymId);
+  const {
+    q = '',
+    status,
+    planId,
+    page = 1,
+    limit = 10,
+  } = req.query;
+
+  const filter = { gym: req.gymId, membershipStatus: { $ne: 'archived' } };
+  if (status === 'archived') {
+    filter.membershipStatus = 'archived';
+  } else if (status && status !== 'all') {
+    filter.membershipStatus = status;
+  }
+  if (planId) filter.currentPlan = planId;
+  if (q) {
+    const safeQ = escapeRegex(q);
+    filter.$or = [
+      { fullName: { $regex: safeQ, $options: 'i' } },
+      { phone: { $regex: safeQ, $options: 'i' } },
+      { email: { $regex: safeQ, $options: 'i' } },
+      { memberCode: { $regex: safeQ, $options: 'i' } },
+    ];
+  }
+
+  const skip = (Number(page) - 1) * Number(limit);
+  const [items, total] = await Promise.all([
+    Member.find(filter)
+      .populate('currentPlan', 'name durationDays pricePkr')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(Number(limit)),
+    Member.countDocuments(filter),
+  ]);
+
+  const membershipIds = items.map((member) => member.currentMembership).filter(Boolean);
+  if (membershipIds.length) {
+    const [memberships, payments] = await Promise.all([
+      Membership.find({ gym: req.gymId, _id: { $in: membershipIds } }),
+      Payment.find({ gym: req.gymId, membership: { $in: membershipIds } }).select(
+        'membership amountPaid'
+      ),
+    ]);
+    const balances = buildMembershipBalances(memberships, payments);
+    const statusByMembership = new Map(
+      balances.map((balance) => [balance.membershipId.toString(), balance.status])
+    );
+    for (const member of items) {
+      const currentId = member.currentMembership?.toString();
+      if (currentId && statusByMembership.has(currentId)) {
+        member.paymentStatus = statusByMembership.get(currentId);
+      }
+    }
+  }
+
+  res.json({
+    items,
+    total,
+    page: Number(page),
+    pages: Math.ceil(total / Number(limit)) || 1,
+  });
+});
+
+export const getMember = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId })
+    .populate('currentPlan')
+    .populate('currentMembership');
+  if (!member) throw new AppError('Member not found', 404);
+
+  const [memberships, payments, attendance] = await Promise.all([
+    Membership.find({ gym: req.gymId, member: member._id })
+      .populate('plan', 'name durationDays pricePkr')
+      .sort({ startDate: -1 }),
+    Payment.find({ gym: req.gymId, member: member._id }).sort({ paidAt: -1 }),
+    Attendance.find({ gym: req.gymId, member: member._id }).sort({ checkInAt: -1 }).limit(30),
+  ]);
+
+  const membershipBalances = buildMembershipBalances(memberships, payments);
+  const currentMembershipId =
+    member.currentMembership?._id?.toString() || member.currentMembership?.toString();
+  const currentBalance = membershipBalances.find(
+    (balance) => balance.membershipId.toString() === currentMembershipId
+  );
+  if (currentBalance) member.paymentStatus = currentBalance.status;
+
+  res.json({ member, memberships, payments, attendance, membershipBalances });
+});
+
+export const createMember = asyncHandler(async (req, res) => {
+  const {
+    fullName,
+    phone,
+    email,
+    joiningDate,
+    planId,
+    membershipStartDate,
+    amountPaid,
+    method,
+    photoUrl,
+    portalPassword,
+  } = req.body;
+  if (!fullName || !phone) throw new AppError('Full name and phone are required', 400);
+  if (portalPassword !== undefined && portalPassword !== '' && String(portalPassword).length < 8) {
+    throw new AppError('Portal password must be at least 8 characters', 400);
+  }
+
+  const gym = await Gym.findById(req.gymId);
+  const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : undefined;
+  const plan = planId
+    ? await MembershipPlan.findOne({ _id: planId, gym: req.gymId, isActive: true })
+    : null;
+  if (planId && !plan) throw new AppError('Active membership plan not found', 404);
+  validateInitialPayment(
+    amountPaid === undefined ? 0 : amountPaid,
+    plan?.pricePkr || 0,
+    method || 'cash',
+    allowedMethods
+  );
+
+  const memberCode = await nextMemberCode(gym);
+
+  const member = await Member.create({
+    gym: req.gymId,
+    memberCode,
+    fullName,
+    phone,
+    email: email || '',
+    joiningDate: startOfGymDay(joiningDate || new Date()),
+    photoUrl: photoUrl || '',
+    membershipStatus: 'expired',
+    paymentStatus: 'pending',
+    portalEnabled: Boolean(portalPassword),
+    portalPasswordHash: portalPassword ? await bcrypt.hash(String(portalPassword), 10) : '',
+  });
+
+  if (planId) {
+    await createMembershipForMember({
+      gymId: req.gymId,
+      member,
+      planId,
+      startDate: membershipStartDate || joiningDate || new Date(),
+      amountPaid: amountPaid === undefined ? 0 : amountPaid,
+      method: method || 'cash',
+      allowedMethods,
+    });
+  }
+
+  await logActivity(req.gymId, req.user._id, 'Added member', 'Member', member._id, {
+    fullName,
+    memberCode,
+  });
+
+  const populated = await Member.findById(member._id).populate('currentPlan');
+  res.status(201).json(populated);
+});
+
+export const updateMember = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+
+  const { fullName, phone, email, joiningDate, photoUrl } = req.body;
+  if (fullName !== undefined) member.fullName = fullName;
+  if (phone !== undefined) member.phone = phone;
+  if (email !== undefined) member.email = email;
+  if (joiningDate !== undefined) member.joiningDate = startOfGymDay(joiningDate);
+  if (photoUrl !== undefined) member.photoUrl = photoUrl;
+  await member.save();
+  await logActivity(req.gymId, req.user._id, 'Updated member', 'Member', member._id);
+  res.json(member);
+});
+
+export const archiveMember = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  member.membershipStatus = 'archived';
+  await member.save();
+  const now = new Date();
+  await Promise.all([
+    FollowUp.updateMany(
+      {
+        gym: req.gymId,
+        member: member._id,
+        status: { $in: ['draft', 'approved', 'queued'] },
+      },
+      {
+        $set: {
+          status: 'rejected',
+          rejectedBy: req.user._id,
+          rejectedAt: now,
+          lastError: 'member_archived',
+        },
+      }
+    ),
+    OutboundMessage.updateMany(
+      {
+        gym: req.gymId,
+        member: member._id,
+        status: { $in: ['queued', 'processing'] },
+      },
+      {
+        $set: {
+          status: 'failed',
+          failedAt: now,
+          lastError: 'member_archived',
+          n8nDispatchStatus: 'dead_letter',
+          n8nDeadLetteredAt: now,
+          n8nNextAttemptAt: null,
+          n8nLastError: 'member_archived',
+        },
+      }
+    ),
+  ]);
+  await logActivity(req.gymId, req.user._id, 'Archived member', 'Member', member._id);
+  res.json({ message: 'Member archived', member });
+});
+
+export const deleteMember = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  await Promise.all([
+    Membership.deleteMany({ gym: req.gymId, member: member._id }),
+    Payment.deleteMany({ gym: req.gymId, member: member._id }),
+    Attendance.deleteMany({ gym: req.gymId, member: member._id }),
+    FollowUp.deleteMany({ gym: req.gymId, member: member._id }),
+    OutboundMessage.deleteMany({ gym: req.gymId, member: member._id }),
+    ChatwootContact.deleteMany({ gym: req.gymId, member: member._id }),
+    ChatwootConversation.deleteMany({ gym: req.gymId, member: member._id }),
+    ChatwootMessage.deleteMany({ gym: req.gymId, member: member._id }),
+    ChatwootSyncJob.deleteMany({ gym: req.gymId, member: member._id }),
+  ]);
+  await member.deleteOne();
+  await logActivity(req.gymId, req.user._id, 'Deleted member', 'Member', req.params.id);
+  res.json({ message: 'Member deleted' });
+});
+
+export const renewMember = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  if (member.membershipStatus === 'archived') {
+    throw new AppError('Archived members cannot be renewed', 400);
+  }
+
+  const { planId, startDate, amountPaid, method } = req.body;
+  if (!planId) throw new AppError('A membership plan is required to renew', 400);
+
+  const gym = await Gym.findById(req.gymId).select('paymentMethods');
+  const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : undefined;
+  const result = await createMembershipForMember({
+    gymId: req.gymId,
+    member,
+    planId,
+    startDate: startDate || new Date(),
+    amountPaid: amountPaid === undefined ? 0 : amountPaid,
+    method: method || 'cash',
+    allowedMethods,
+  });
+
+  await logActivity(req.gymId, req.user._id, 'Renewed membership', 'Member', member._id);
+  res.json({ member, ...result });
+});
+
+export const setPortalAccess = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId }).select('+portalPasswordHash');
+  if (!member) throw new AppError('Member not found', 404);
+  if (member.membershipStatus === 'archived') {
+    throw new AppError('Archived members cannot access the portal', 400);
+  }
+
+  const { portalEnabled, password } = req.body || {};
+  if (password !== undefined && password !== '') {
+    if (String(password).length < 8) {
+      throw new AppError('Portal password must be at least 8 characters', 400);
+    }
+    member.portalPasswordHash = await bcrypt.hash(String(password), 10);
+  }
+  if (portalEnabled !== undefined) {
+    if (portalEnabled && !member.portalPasswordHash) {
+      throw new AppError('Set a portal password (at least 8 characters) to enable member portal access', 400);
+    }
+    member.portalEnabled = Boolean(portalEnabled);
+  }
+
+  await member.save();
+  await logActivity(req.gymId, req.user._id, 'Updated member portal access', 'Member', member._id, {
+    portalEnabled: member.portalEnabled,
+  });
+  res.json({
+    ok: true,
+    portalEnabled: member.portalEnabled,
+    hasPassword: Boolean(member.portalPasswordHash),
+  });
+});

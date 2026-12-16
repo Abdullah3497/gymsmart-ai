@@ -1,0 +1,137 @@
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  LayoutDashboard,
+  Users,
+  CreditCard,
+  CalendarCheck,
+  BadgePercent,
+  Sparkles,
+  MessageSquare,
+  LineChart,
+  UserCog,
+  Settings,
+  LogOut,
+  Menu,
+  Sun,
+  Moon,
+  ShoppingBag,
+  Inbox,
+  ExternalLink,
+} from 'lucide-react';
+import { useState } from 'react';
+import { useAuth } from '../context/AuthContext.jsx';
+import { useTheme } from '../context/ThemeContext.jsx';
+
+const links = [
+  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/app/members', label: 'Members', icon: Users, permission: 'members' },
+  { to: '/app/inquiries', label: 'Inquiries', icon: Inbox, permission: 'members' },
+  { to: '/app/plans', label: 'Plans', icon: BadgePercent, permission: 'plans' },
+  { to: '/app/attendance', label: 'Attendance', icon: CalendarCheck, permission: 'attendance' },
+  { to: '/app/payments', label: 'Payments', icon: CreditCard, permission: 'payments' },
+  { to: '/app/pos', label: 'POS & Stock', icon: ShoppingBag, permission: 'pos' },
+  { to: '/app/renewals', label: 'Renewals', icon: Sparkles, permission: 'renewals' },
+  { to: '/app/assistant', label: 'AI Assistant', icon: MessageSquare, permission: 'ai' },
+  { to: '/app/insights', label: 'Insights', icon: LineChart, permission: 'reports' },
+  { to: '/app/staff', label: 'Staff', icon: UserCog, owner: true },
+  { to: '/app/settings', label: 'Settings', icon: Settings },
+];
+
+export default function AppLayout() {
+  const { user, gym, logout, can } = useAuth();
+  const { theme, toggle } = useTheme();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+
+  const visible = links.filter((l) => {
+    if (l.owner) return user.role === 'owner';
+    if (l.permission) return can(l.permission);
+    return true;
+  });
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-navy-900">
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-72 transform bg-navy-800 text-slate-200 transition md:translate-x-0 ${
+          open ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-16 items-center gap-2 border-b border-white/10 px-5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-sm font-bold text-white">
+            GS
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-white">GymSmart AI</p>
+            <p className="truncate text-xs text-slate-400">{gym?.name}</p>
+          </div>
+        </div>
+        <nav className="space-y-1 p-3">
+          {visible.map((l) => (
+            <NavLink
+              key={l.to}
+              to={l.to}
+              end={l.end}
+              onClick={() => setOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm ${
+                  isActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`
+              }
+            >
+              <l.icon size={18} />
+              {l.label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="absolute bottom-0 w-full border-t border-white/10 p-4">
+          <p className="text-sm text-white">{user.name}</p>
+          <p className="text-xs capitalize text-slate-400">{user.role}</p>
+          <button
+            type="button"
+            onClick={() => {
+              logout();
+              navigate('/');
+            }}
+            className="mt-3 flex items-center gap-2 text-sm text-slate-300 hover:text-white"
+          >
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
+      </aside>
+
+      {open && <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setOpen(false)} />}
+
+      <div className="md:pl-72">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur dark:border-slate-800 dark:bg-navy-900/90">
+          <button type="button" className="md:hidden" onClick={() => setOpen(true)}>
+            <Menu />
+          </button>
+          <p className="hidden text-sm text-slate-500 md:block">Manage smarter. Retain better.</p>
+          <div className="flex items-center gap-2">
+            {gym?.slug && (
+              <a
+                href={`/gym/${gym.slug}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                Public page <ExternalLink size={13} />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={toggle}
+              className="rounded-xl border border-slate-200 p-2 dark:border-slate-700"
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          </div>
+        </header>
+        <main className="p-4 md:p-8">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,199 @@
+import bcrypt from 'bcryptjs';
+import { Gym, User } from '../models/index.js';
+import { AppError } from '../utils/AppError.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { sanitizeUser } from '../middleware/auth.js';
+import { encryptIntegrationSecret } from '../utils/integrationSecrets.js';
+import { slugify } from '../services/gymSlug.js';
+
+function validateChatwootUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AppError('Chatwoot URL is invalid', 400);
+  }
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== 'https:' &&
+      !(process.env.NODE_ENV !== 'production' && localHost && url.protocol === 'http:'))
+  ) {
+    throw new AppError('Chatwoot URL must use HTTPS', 400);
+  }
+  return url.origin;
+}
+
+function validChatwootId(value) {
+  return typeof value === 'string' && /^[1-9]\d*$/.test(value);
+}
+
+export const getChatwootIntegration = asyncHandler(async (req, res) => {
+  const gym = await Gym.findById(req.gymId).select(
+    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted +chatwootWebhookSecretEncrypted'
+  );
+  if (!gym) throw new AppError('Gym not found', 404);
+  res.json({
+    configured: Boolean(
+      gym.chatwootBaseUrl &&
+        gym.chatwootAccountId &&
+        gym.chatwootInboxId &&
+        gym.chatwootApiTokenEncrypted &&
+        gym.chatwootWebhookSecretEncrypted
+    ),
+    baseUrl: gym.chatwootBaseUrl || '',
+    accountId: gym.chatwootAccountId || '',
+    inboxId: gym.chatwootInboxId || '',
+    apiTokenConfigured: Boolean(gym.chatwootApiTokenEncrypted),
+    webhookSecretConfigured: Boolean(gym.chatwootWebhookSecretEncrypted),
+  });
+});
+
+export const updateChatwootIntegration = asyncHandler(async (req, res) => {
+  const { baseUrl, accountId, inboxId, apiToken, webhookSecret } = req.body || {};
+  if (!validChatwootId(accountId) || !validChatwootId(inboxId)) {
+    throw new AppError('Valid Chatwoot account and inbox IDs are required', 400);
+  }
+  if (
+    (apiToken !== undefined &&
+      (typeof apiToken !== 'string' || apiToken.length < 16 || apiToken.length > 4096)) ||
+    (webhookSecret !== undefined &&
+      (typeof webhookSecret !== 'string' || webhookSecret.length < 32 || webhookSecret.length > 4096))
+  ) {
+    throw new AppError('Chatwoot credentials are invalid', 400);
+  }
+
+  const gym = await Gym.findById(req.gymId).select(
+    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted +chatwootWebhookSecretEncrypted'
+  );
+  if (!gym) throw new AppError('Gym not found', 404);
+  if (!apiToken && !gym.chatwootApiTokenEncrypted) {
+    throw new AppError('Chatwoot API token is required', 400);
+  }
+  if (!webhookSecret && !gym.chatwootWebhookSecretEncrypted) {
+    throw new AppError('Chatwoot webhook secret is required', 400);
+  }
+
+  gym.chatwootBaseUrl = validateChatwootUrl(baseUrl);
+  gym.chatwootAccountId = accountId;
+  gym.chatwootInboxId = inboxId;
+  if (apiToken) gym.chatwootApiTokenEncrypted = encryptIntegrationSecret(apiToken);
+  if (webhookSecret) gym.chatwootWebhookSecretEncrypted = encryptIntegrationSecret(webhookSecret);
+  try {
+    await gym.save();
+  } catch (error) {
+    if (error.code === 11000) {
+      throw new AppError('This Chatwoot account is already assigned to another gym', 409);
+    }
+    throw error;
+  }
+
+  res.json({
+    configured: true,
+    baseUrl: gym.chatwootBaseUrl,
+    accountId: gym.chatwootAccountId,
+    inboxId: gym.chatwootInboxId,
+    apiTokenConfigured: true,
+    webhookSecretConfigured: true,
+  });
+});
+
+export const updateGym = asyncHandler(async (req, res) => {
+  const gym = await Gym.findById(req.gymId);
+  const {
+    name,
+    slug,
+    tagline,
+    description,
+    phone,
+    whatsappNumber,
+    email,
+    address,
+    city,
+    openingHours,
+    logoUrl,
+    facilities,
+    services,
+    publicEnabled,
+    paymentMethods,
+    subscriptionPlan,
+    notificationPrefs,
+  } = req.body;
+  if (name !== undefined) gym.name = name;
+  if (slug !== undefined) {
+    const cleanSlug = slugify(slug);
+    const clash = await Gym.findOne({ slug: cleanSlug, _id: { $ne: gym._id } }).select('_id');
+    if (clash) throw new AppError('This storefront URL slug is already taken', 409);
+    gym.slug = cleanSlug;
+  }
+  if (tagline !== undefined) gym.tagline = String(tagline).trim().slice(0, 160);
+  if (description !== undefined) gym.description = String(description).trim().slice(0, 2000);
+  if (phone !== undefined) gym.phone = phone;
+  if (whatsappNumber !== undefined) gym.whatsappNumber = String(whatsappNumber).trim();
+  if (email !== undefined) gym.email = email;
+  if (address !== undefined) gym.address = address;
+  if (city !== undefined) gym.city = city;
+  if (openingHours !== undefined) gym.openingHours = String(openingHours).trim().slice(0, 160);
+  if (logoUrl !== undefined) gym.logoUrl = logoUrl;
+  if (Array.isArray(facilities)) {
+    gym.facilities = facilities.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 24);
+  }
+  if (Array.isArray(services)) {
+    gym.services = services
+      .filter((item) => item && String(item.title || '').trim())
+      .map((item) => ({
+        title: String(item.title).trim().slice(0, 100),
+        description: String(item.description || '').trim().slice(0, 300),
+      }))
+      .slice(0, 16);
+  }
+  if (publicEnabled !== undefined) gym.publicEnabled = Boolean(publicEnabled);
+  if (Array.isArray(paymentMethods)) {
+    const normalized = Array.from(
+      new Set(
+        paymentMethods
+          .map((m) => String(m || '').trim().toLowerCase().replace(/\s+/g, '_'))
+          .filter((m) => /^[a-z0-9_-]{2,40}$/.test(m))
+      )
+    );
+    if (!normalized.length) {
+      throw new AppError('At least one valid payment method is required', 400);
+    }
+    gym.paymentMethods = normalized;
+  }
+  if (subscriptionPlan && req.user.role === 'owner') gym.subscriptionPlan = subscriptionPlan;
+  if (notificationPrefs) gym.notificationPrefs = { ...gym.notificationPrefs, ...notificationPrefs };
+  try {
+    await gym.save();
+  } catch (error) {
+    if (error.code === 11000) throw new AppError('This storefront URL slug is already taken', 409);
+    throw error;
+  }
+  res.json(gym);
+});
+
+export const updateProfile = asyncHandler(async (req, res) => {
+  const { name, email } = req.body;
+  if (name) req.user.name = name;
+  if (email) {
+    const clash = await User.findOne({ email: String(email).toLowerCase(), _id: { $ne: req.user._id } });
+    if (clash) throw new AppError('Email already in use', 409);
+    req.user.email = email;
+  }
+  await req.user.save();
+  res.json(sanitizeUser(req.user));
+});
+
+export const changePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  if (!currentPassword || !newPassword) throw new AppError('Current and new password are required', 400);
+  if (String(newPassword).length < 8) throw new AppError('New password must be at least 8 characters', 400);
+  const ok = await req.user.comparePassword(currentPassword);
+  if (!ok) throw new AppError('Current password is incorrect', 400);
+  req.user.passwordHash = await bcrypt.hash(newPassword, 10);
+  await req.user.save();
+  res.json({ message: 'Password updated' });
+});

@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+
+  .dark body {
+    @apply bg-navy-900 text-slate-100;
+  }
+
+  .dark input,
+  .dark textarea,
+  .dark select {
+    @apply bg-navy-800 text-slate-100 border-navy-700 placeholder-slate-400;
+  }
+}
+
+/* Fallback overrides aligned with your navy theme for components missing dark: classes */
+.dark .bg-white {
+  background-color: #0c1a2e; /* navy-800 */
+}
+
+.dark .bg-slate-50,
+.dark .bg-gray-50 {
+  background-color: #13243d; /* navy-700 */
+}
+
+.dark .text-slate-900,
+.dark .text-gray-900,
+.dark .text-black {
+  color: #f8fafc;
+}
+
+.dark .text-slate-800,
+.dark .text-gray-800,
+.dark .text-slate-700,
+.dark .text-gray-700 {
+  color: #e2e8f0;
+}
+
+.dark .text-slate-600,
+.dark .text-gray-600,
+.dark .text-slate-500,
+.dark .text-gray-500 {
+  color: #94a3b8;
+}
+
+.dark .border-slate-200,
+.dark .border-gray-200,
+.dark .border-slate-300 {
+  border-color: #1e293b;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 999px;
+}

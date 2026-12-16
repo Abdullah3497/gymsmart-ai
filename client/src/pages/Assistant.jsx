@@ -1,0 +1,129 @@
+import { useEffect, useState } from 'react';
+import api from '../api/client.js';
+import { useToast } from '../context/ToastContext.jsx';
+import { Button, Card, PageHeader } from '../components/ui.jsx';
+
+const SUGGESTIONS = [
+  'How many active members do I have?',
+  'Which memberships expire this week?',
+  "What is my total revenue this month?",
+  'Which members have pending payments?',
+  'How many members attended today?',
+  'Which members require renewal follow-ups?',
+  "Compare this month's revenue with last month.",
+];
+
+export default function Assistant() {
+  const toast = useToast();
+  const [conversations, setConversations] = useState([]);
+  const [current, setCurrent] = useState(null);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [configured, setConfigured] = useState(true);
+
+  useEffect(() => {
+    api.get('/ai/tools').then((r) => setConfigured(r.data.geminiConfigured));
+    api.get('/ai/conversations').then((r) => setConversations(r.data));
+  }, []);
+
+  async function send(text) {
+    const message = text || input;
+    if (!message.trim()) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post('/ai/chat', {
+        message,
+        conversationId: current?._id,
+      });
+      setCurrent(data.conversation);
+      setInput('');
+      const list = await api.get('/ai/conversations');
+      setConversations(list.data);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Assistant unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="AI Gym Assistant"
+        subtitle="Answers come from authorized database lookups — never from invented numbers"
+      />
+      {!configured && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
+          Add GEMINI_API_KEY to the server .env file to enable the assistant. Membership data remains available elsewhere.
+        </div>
+      )}
+      <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
+        <Card className="p-3">
+          <Button variant="secondary" className="mb-3 w-full" onClick={() => setCurrent(null)}>
+            New chat
+          </Button>
+          <ul className="space-y-1 text-sm">
+            {conversations.map((c) => (
+              <li key={c._id}>
+                <button
+                  type="button"
+                  className="w-full rounded-lg px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+                  onClick={async () => {
+                    const { data } = await api.get(`/ai/conversations/${c._id}`);
+                    setCurrent(data);
+                  }}
+                >
+                  {c.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+        <Card className="flex min-h-[480px] flex-col">
+          <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            {(current?.messages || []).map((m, i) => (
+              <div
+                key={i}
+                className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm ${
+                  m.role === 'user'
+                    ? 'ml-auto bg-navy-800 text-white'
+                    : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
+                }`}
+              >
+                {m.content}
+              </div>
+            ))}
+            {busy && <p className="text-sm text-slate-500">Looking up verified gym data…</p>}
+          </div>
+          <div className="flex flex-wrap gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
+            {SUGGESTIONS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className="rounded-full border border-slate-200 px-3 py-1 text-xs dark:border-slate-700"
+                onClick={() => send(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+          <form
+            className="flex gap-2 border-t border-slate-100 p-3 dark:border-slate-800"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            <input
+              className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask about your gym…"
+            />
+            <Button disabled={busy}>Send</Button>
+          </form>
+        </Card>
+      </div>
+    </div>
+  );
+}

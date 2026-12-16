@@ -1,0 +1,23 @@
+import mongoose from 'mongoose';
+
+const gymInquirySchema = new mongoose.Schema(
+  {
+    gym: { type: mongoose.Schema.Types.ObjectId, ref: 'Gym', required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    phone: { type: String, required: true, trim: true, maxlength: 40 },
+    email: { type: String, trim: true, lowercase: true, default: '', maxlength: 160 },
+    interestedPlan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan', default: null },
+    message: { type: String, required: true, trim: true, maxlength: 1000 },
+    status: {
+      type: String,
+      enum: ['new', 'contacted', 'converted', 'closed'],
+      default: 'new',
+      index: true,
+    },
+  },
+  { timestamps: true }
+);
+
+gymInquirySchema.index({ gym: 1, createdAt: -1 });
+
+export const GymInquiry = mongoose.model('GymInquiry', gymInquirySchema);

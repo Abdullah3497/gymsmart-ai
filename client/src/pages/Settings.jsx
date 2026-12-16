@@ -1,0 +1,320 @@
+import { useEffect, useState } from 'react';
+import api from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { useTheme } from '../context/ThemeContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
+import { Button, Card, Input, PageHeader, Select, Textarea } from '../components/ui.jsx';
+
+export default function Settings() {
+  const { user, gym, setGym, setUser } = useAuth();
+  const { theme, setTheme } = useTheme();
+  const toast = useToast();
+  const [gymForm, setGymForm] = useState({
+    name: gym?.name || '',
+    slug: gym?.slug || '',
+    tagline: gym?.tagline || '',
+    description: gym?.description || '',
+    phone: gym?.phone || '',
+    whatsappNumber: gym?.whatsappNumber || '',
+    email: gym?.email || '',
+    city: gym?.city || '',
+    address: gym?.address || '',
+    openingHours: gym?.openingHours || '',
+    logoUrl: gym?.logoUrl || '',
+    publicEnabled: gym?.publicEnabled !== false,
+    facilitiesText: (gym?.facilities || []).join('\n'),
+    paymentMethodsText: (gym?.paymentMethods || ['cash', 'bank_transfer', 'jazzcash', 'easypaisa']).join(', '),
+    subscriptionPlan: gym?.subscriptionPlan || 'starter',
+  });
+  const [profile, setProfile] = useState({ name: user.name, email: user.email });
+  const [pw, setPw] = useState({ currentPassword: '', newPassword: '' });
+  const [prefs, setPrefs] = useState(gym?.notificationPrefs || {});
+  const [chatwoot, setChatwoot] = useState({
+    baseUrl: '',
+    accountId: '',
+    inboxId: '',
+    apiToken: '',
+    webhookSecret: '',
+    configured: false,
+  });
+
+  useEffect(() => {
+    if (user.role !== 'owner') return;
+    api
+      .get('/settings/integrations/chatwoot')
+      .then(({ data }) => setChatwoot((current) => ({ ...current, ...data })))
+      .catch((error) =>
+        toast.error(error.response?.data?.message || 'Could not load Chatwoot configuration')
+      );
+  }, [user.role]);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Settings" subtitle="Gym profile, account, and preferences" />
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold">Gym profile, Storefront & Payment Methods</h2>
+              <p className="text-xs text-slate-500">
+                Public storefront URL:{' '}
+                {gym?.slug ? (
+                  <a href={`/gym/${gym.slug}`} target="_blank" rel="noreferrer" className="text-accent underline">
+                    /gym/{gym.slug}
+                  </a>
+                ) : (
+                  'Set a slug below'
+                )}
+              </p>
+            </div>
+          </div>
+          <form
+            className="mt-4 grid gap-3 md:grid-cols-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const payload = {
+                  name: gymForm.name,
+                  slug: gymForm.slug,
+                  tagline: gymForm.tagline,
+                  description: gymForm.description,
+                  phone: gymForm.phone,
+                  whatsappNumber: gymForm.whatsappNumber,
+                  email: gymForm.email,
+                  city: gymForm.city,
+                  address: gymForm.address,
+                  openingHours: gymForm.openingHours,
+                  logoUrl: gymForm.logoUrl,
+                  publicEnabled: gymForm.publicEnabled,
+                  facilities: gymForm.facilitiesText
+                    .split('\n')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                  paymentMethods: gymForm.paymentMethodsText
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                  subscriptionPlan: gymForm.subscriptionPlan,
+                };
+                const { data } = await api.patch('/settings/gym', payload);
+                setGym(data);
+                toast.success('Gym updated');
+              } catch (err) {
+                toast.error(err.response?.data?.message || 'Update failed');
+              }
+            }}
+          >
+            <Input id="gn" label="Gym name" value={gymForm.name} onChange={(e) => setGymForm({ ...gymForm, name: e.target.value })} />
+            <Input id="gs" label="Storefront URL slug" value={gymForm.slug} onChange={(e) => setGymForm({ ...gymForm, slug: e.target.value })} />
+            <Input id="gc" label="City" value={gymForm.city} onChange={(e) => setGymForm({ ...gymForm, city: e.target.value })} />
+            <Input id="gp" label="Phone" value={gymForm.phone} onChange={(e) => setGymForm({ ...gymForm, phone: e.target.value })} />
+            <Input id="gw" label="WhatsApp contact number" value={gymForm.whatsappNumber} onChange={(e) => setGymForm({ ...gymForm, whatsappNumber: e.target.value })} />
+            <Input id="ge" label="Email" value={gymForm.email} onChange={(e) => setGymForm({ ...gymForm, email: e.target.value })} />
+            <Input id="gh" label="Opening hours" value={gymForm.openingHours} onChange={(e) => setGymForm({ ...gymForm, openingHours: e.target.value })} />
+            <Input id="glogo" label="Logo URL (optional)" value={gymForm.logoUrl} onChange={(e) => setGymForm({ ...gymForm, logoUrl: e.target.value })} />
+            <div className="md:col-span-2">
+              <Input id="ga" label="Address" value={gymForm.address} onChange={(e) => setGymForm({ ...gymForm, address: e.target.value })} />
+            </div>
+            <div className="md:col-span-2">
+              <Input id="gt" label="Public storefront tagline" value={gymForm.tagline} onChange={(e) => setGymForm({ ...gymForm, tagline: e.target.value })} />
+            </div>
+            <div className="md:col-span-2">
+              <Textarea id="gd" label="About your gym" value={gymForm.description} onChange={(e) => setGymForm({ ...gymForm, description: e.target.value })} />
+            </div>
+            <Textarea
+              id="gf"
+              label="Facilities (one per line)"
+              value={gymForm.facilitiesText}
+              onChange={(e) => setGymForm({ ...gymForm, facilitiesText: e.target.value })}
+            />
+            <div className="space-y-3">
+              <Input
+                id="gpm"
+                label="Payment methods (comma-separated, e.g. cash, bank_transfer, jazzcash, easypaisa, card)"
+                value={gymForm.paymentMethodsText}
+                onChange={(e) => setGymForm({ ...gymForm, paymentMethodsText: e.target.value })}
+              />
+              <Select
+                id="sub"
+                label="Displayed subscription (illustrative)"
+                value={gymForm.subscriptionPlan}
+                onChange={(e) => setGymForm({ ...gymForm, subscriptionPlan: e.target.value })}
+              >
+                <option value="starter">Starter — PKR 1,500/mo</option>
+                <option value="pro">Pro — PKR 3,000/mo</option>
+              </Select>
+              <label className="flex items-center gap-2 pt-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={gymForm.publicEnabled}
+                  onChange={(e) => setGymForm({ ...gymForm, publicEnabled: e.target.checked })}
+                />
+                Publish public gym storefront
+              </label>
+            </div>
+            <div className="md:col-span-2">
+              <Button>Save gym & storefront</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      <Card className="p-6">
+        <h2 className="font-semibold">Your profile</h2>
+        <form
+          className="mt-4 space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const { data } = await api.patch('/settings/profile', profile);
+            setUser(data);
+            toast.success('Profile updated');
+          }}
+        >
+          <Input id="un" label="Name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
+          <Input id="ue" label="Email" type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} />
+          <Button>Save profile</Button>
+        </form>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="font-semibold">Password</h2>
+        <form
+          className="mt-4 space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api.post('/settings/password', pw);
+              toast.success('Password changed');
+              setPw({ currentPassword: '', newPassword: '' });
+            } catch (err) {
+              toast.error(err.response?.data?.message || 'Could not change password');
+            }
+          }}
+        >
+          <Input id="cp" label="Current password" type="password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} />
+          <Input id="np" label="New password" type="password" minLength={8} value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} />
+          <Button>Update password</Button>
+        </form>
+      </Card>
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
+          <h2 className="font-semibold">Chatwoot connection</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Each gym must use its own Chatwoot account and inbox. Credentials are encrypted on the
+            server and are never returned to the browser.
+          </p>
+          <p className="mt-2 text-sm">
+            Status: <strong>{chatwoot.configured ? 'Configured' : 'Not configured'}</strong>
+          </p>
+          <form
+            className="mt-4 grid gap-3 md:grid-cols-2"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              try {
+                const { data } = await api.patch('/settings/integrations/chatwoot', chatwoot);
+                setChatwoot((current) => ({
+                  ...current,
+                  ...data,
+                  apiToken: '',
+                  webhookSecret: '',
+                }));
+                toast.success('Chatwoot settings saved');
+              } catch (error) {
+                toast.error(error.response?.data?.message || 'Chatwoot settings could not be saved');
+              }
+            }}
+          >
+            <Input
+              id="cw-url"
+              label="Chatwoot URL"
+              type="url"
+              value={chatwoot.baseUrl}
+              onChange={(event) => setChatwoot({ ...chatwoot, baseUrl: event.target.value })}
+              required
+            />
+            <Input
+              id="cw-account"
+              label="Dedicated account ID"
+              value={chatwoot.accountId}
+              onChange={(event) => setChatwoot({ ...chatwoot, accountId: event.target.value })}
+              required
+            />
+            <Input
+              id="cw-inbox"
+              label="WhatsApp inbox ID"
+              value={chatwoot.inboxId}
+              onChange={(event) => setChatwoot({ ...chatwoot, inboxId: event.target.value })}
+              required
+            />
+            <Input
+              id="cw-token"
+              label={`API token${chatwoot.apiTokenConfigured ? ' (leave blank to keep current)' : ''}`}
+              type="password"
+              autoComplete="new-password"
+              value={chatwoot.apiToken}
+              onChange={(event) => setChatwoot({ ...chatwoot, apiToken: event.target.value })}
+              required={!chatwoot.apiTokenConfigured}
+            />
+            <Input
+              id="cw-webhook-secret"
+              label={`Webhook signing secret${chatwoot.webhookSecretConfigured ? ' (leave blank to keep current)' : ''}`}
+              type="password"
+              autoComplete="new-password"
+              value={chatwoot.webhookSecret}
+              onChange={(event) => setChatwoot({ ...chatwoot, webhookSecret: event.target.value })}
+              required={!chatwoot.webhookSecretConfigured}
+            />
+            <div className="md:col-span-2">
+              <Button>Save Chatwoot connection</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
+          <h2 className="font-semibold">Notification preferences</h2>
+          <div className="mt-3 space-y-2 text-sm">
+            {['expiryAlerts', 'paymentAlerts', 'attendanceDigest'].map((k) => (
+              <label key={k} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs[k])}
+                  onChange={async (e) => {
+                    const next = { ...prefs, [k]: e.target.checked };
+                    setPrefs(next);
+                    const { data } = await api.patch('/settings/gym', { notificationPrefs: next });
+                    setGym(data);
+                  }}
+                />
+                {k}
+              </label>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Card className="p-6">
+        <h2 className="font-semibold">Theme</h2>
+        <div className="mt-3 flex gap-2">
+          <Button variant={theme === 'light' ? 'primary' : 'secondary'} onClick={() => setTheme('light')}>
+            Light
+          </Button>
+          <Button variant={theme === 'dark' ? 'primary' : 'secondary'} onClick={() => setTheme('dark')}>
+            Dark
+          </Button>
+        </div>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="font-semibold">Subscription</h2>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          Current display plan: <strong className="capitalize">{gym?.subscriptionPlan}</strong>. Pricing is illustrative
+          and not billed in this MVP.
+        </p>
+      </Card>
+    </div>
+  );
+}

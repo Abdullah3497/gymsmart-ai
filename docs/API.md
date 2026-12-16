@@ -1,0 +1,153 @@
+# GymSmart AI API
+
+Base URL: `http://localhost:5000/api`
+
+Authenticate with `Authorization: Bearer <JWT>` except for register, login, and health.
+
+Gym identity is taken from the JWT (`user.gym`). Clients must never send a gym ID for authorization.
+
+## Auth
+
+| Method | Path | Access | Body |
+| --- | --- | --- | --- |
+| POST | `/auth/register` | Public | `gymName`, `ownerName`, `email`, `password`, optional `phone`, `city`, `address` |
+| POST | `/auth/login` | Public | `email`, `password` |
+| GET | `/auth/me` | Auth | — |
+
+## Dashboard
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/dashboard` | Live aggregates. Revenue hidden without payments/reports (unless owner). |
+
+## Members
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/members` | Query: `q`, `status`, `planId`, `page`, `limit` |
+| POST | `/members` | Creates member + optional first membership/payment; optional `portalPassword` (8+ chars) enables portal login |
+| GET | `/members/:id` | Profile + histories |
+| PATCH | `/members/:id` | Profile fields |
+| POST | `/members/:id/archive` | Soft hide |
+| DELETE | `/members/:id` | Hard delete related records |
+| POST | `/members/:id/renew` | New membership; previous kept |
+
+## Plans
+
+GET `/plans`, POST `/plans`, PATCH `/plans/:id`
+
+## Attendance
+
+POST `/attendance/check-in` `{ memberId }` or `{ qrCode: "GYMSMART:<memberCode>" }` — rejects duplicate `dateKey`  
+POST `/attendance/:id/check-out`  
+GET `/attendance?date=YYYY-MM-DD&q=`  
+GET `/attendance/stats`
+
+## Payments
+
+GET `/payments?status=&q=&page=`  
+POST `/payments`  
+GET `/payments/outstanding`  
+GET `/payments/monthly-report`
+
+## Renewals
+
+GET `/renewals` — deterministic expiry buckets + pending member portal renewal requests  
+POST `/renewals/generate` `{ memberId, language: "en" | "roman_urdu", type: "renewal" | "payment" }`  
+POST `/renewals/follow-ups/:id/approve` `{ editedMessage? }`  
+POST `/renewals/follow-ups/:id/reject`  
+PATCH `/renewals/follow-ups/:id` `{ editedMessage, status, outcome }`  
+POST `/renewals/requests/:id/approve` `{ amountPaid?, method?, startDate?, reviewNotes? }`  
+POST `/renewals/requests/:id/reject` `{ reviewNotes? }`
+
+Renewal dashboard expiry candidates and new draft generation exclude archived members. Archiving a member cancels unsent draft/queued follow-ups.
+
+## Public Storefront (no auth)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/public/gyms` | List published gym storefronts |
+| GET | `/public/gyms/:slug` | Public gym details, facilities, services, and active plans |
+| POST | `/public/gyms/:slug/inquiries` | Submit a visitor inquiry (rate-limited) |
+
+Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /inquiries/:id`.
+
+## Member Portal (`role === "member"` JWT)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/portal/login` | Member sign-in (`gymSlug`, `identifier`, `password`) |
+| GET | `/portal/me` | Profile, current membership, expiry alert, balances, attendance, payments, renewal requests |
+| PATCH | `/portal/profile` | Update permitted personal fields (`phone`, `email`, `emergencyContact`, `photoUrl`) |
+| POST | `/portal/password` | Change portal password |
+| GET | `/portal/plans` | Active plans for member's gym |
+| GET | `/portal/attendance` | Member's own attendance history |
+| GET | `/portal/payments` | Member's own payment receipts & balances (read-only) |
+| GET | `/portal/renewals` | Member's renewal requests & membership history |
+| POST | `/portal/renewals` | Submit a renewal request |
+| DELETE | `/portal/renewals/:id` | Cancel a pending renewal request |
+
+Owner/staff portal provisioning (`members` permission): `POST /members/:id/portal-access`.
+
+## POS & Inventory (`pos` permission)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/pos/products` | List products (`category`, `q`, `includeInactive`) |
+| POST | `/pos/products` | Create product |
+| PATCH | `/pos/products/:id` | Update product or adjust stock (`stockDelta` / `stockQty`) |
+| DELETE | `/pos/products/:id` | Delete product (or soft-deactivate if used in sales) |
+| GET | `/pos/sales` | List sales + daily/monthly totals |
+| POST | `/pos/sales` | Record idempotent POS sale with atomic stock decrement |
+| GET | `/pos/sales/:id` | Get printable sale receipt |
+
+## n8n and WhatsApp delivery
+
+These server-to-server endpoints use `N8N_WEBHOOK_SECRET` HMAC authentication instead of a browser JWT:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/integrations/n8n/dispatch` | Verify an acknowledged, approved outbox event; GymSmart resolves the tenant-scoped member number and sends through WAHA |
+| POST | `/integrations/n8n/callback` | Apply a signed, replay-protected provider status callback |
+| POST | `/integrations/waha/webhook` | WAHA `X-WAHA-Webhook-Secret` | Process inbound WhatsApp messages and `message.ack` delivery updates idempotently |
+| GET | `/integrations/messages` | `renewals` permission | Paginated outbound WhatsApp statuses & inbound messages for this gym |
+| GET | `/integrations/renewal-outbox/attention?page=1&limit=20` | `renewals` permission | inspect stale/ambiguous WAHA sends and n8n dead-letter events |
+| POST | `/integrations/renewal-outbox/:outboxId/reconcile` | `renewals` permission; body: `{ "action": "confirmed_sent" \| "confirmed_failed" \| "manual_review", "providerMessageId": "optional", "note": "optional" }` |
+| POST | `/integrations/n8n/outbox/:outboxId/retry` | `renewals` permission; retry a queued dead-letter event using its original event ID |
+
+Both require `X-GymSmart-Timestamp` (current Unix seconds), `X-GymSmart-Event-Id`, and `X-GymSmart-Signature`. The signature is `sha256=` plus lowercase hex HMAC-SHA256 of `timestamp.eventId.rawBody`, using the exact UTF-8 request body and server-side shared secret. See [WAHA setup](./WAHA.md) for payloads, local Docker setup, retries, and callback correlation.
+
+WAHA sends that remain `sending` beyond `WAHA_STALE_SEND_MS` are moved to `manual_review`; the threshold is never less than twice `WAHA_HTTP_TIMEOUT_MS`. They are not resent automatically. Operators can review and reconcile them from the Renewals page; each action is stored in the outbox audit history. Confirmed failures have no automatic retry schedule.
+
+`N8N_MAX_ATTEMPTS` bounds automatic event-delivery attempts; `N8N_MAX_MANUAL_RETRIES` bounds operator retries. Permanent HTTP/configuration failures and exhausted transient retries enter `dead_letter`; an authorized operator can inspect and retry only while the renewal outbox remains queued. Manual retry preserves the event ID and records the operator action. n8n must deduplicate event IDs. These controls reduce duplicates but do not provide exactly-once delivery from WAHA.
+
+The recovery worker runs every `RENEWAL_RECOVERY_INTERVAL_MS` (default 30 seconds). It idempotently repairs approved follow-ups missing their outbox, FollowUp/outbox status mismatches, and sent/delivered outboxes missing Chatwoot sync jobs. These operations are deliberately recoverable rather than wrapped in multi-document transactions, because external provider sends cannot participate in MongoDB transactions.
+
+## Chatwoot
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/integrations/chatwoot/members/:memberId/sync` | `members` permission | Create or update the tenant-scoped Chatwoot contact |
+| GET | `/integrations/chatwoot/members/:memberId/messages?page=1&limit=20` | `members` permission | Read locally synchronized messages for that gym member |
+| POST | `/integrations/chatwoot/outbox/:outboxId/retry` | `renewals` permission | Retry a failed Chatwoot sync for an already sent, approved renewal |
+| POST | `/integrations/chatwoot/webhook` | Chatwoot HMAC | Process signed `message_created` events for mapped contacts |
+
+Chatwoot API credentials stay on the backend. Successfully sent renewal messages are synchronized through a durable retry queue as private Chatwoot notes, so Chatwoot does not send the WhatsApp message a second time. Webhook tenant association comes only from the local contact mapping; external gym identifiers are ignored. See [Chatwoot setup](./CHATWOOT.md) for configuration and payload/security details.
+
+## AI
+
+POST `/ai/chat` `{ message, conversationId? }` — tool-constrained  
+GET `/ai/conversations`  
+GET `/ai/conversations/:id`  
+GET `/ai/insights`  
+GET `/ai/tools`
+
+## Staff (owner)
+
+GET/POST `/staff`, PATCH `/staff/:id`, GET `/staff/activity`
+
+## Settings
+
+PATCH `/settings/gym` (owner)  
+PATCH `/settings/profile`  
+POST `/settings/password`

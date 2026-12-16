@@ -1,0 +1,98 @@
+import { Attendance, Member } from '../models/index.js';
+import { AppError } from '../utils/AppError.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { escapeRegex } from '../middleware/validate.js';
+import { logActivity } from '../services/activity.js';
+import { addDays, dateKey, startOfDay, startOfMonth, endOfMonth } from '../utils/dates.js';
+
+export const checkIn = asyncHandler(async (req, res) => {
+  const { memberId, qrCode } = req.body || {};
+  let member;
+  if (memberId) {
+    member = await Member.findOne({ _id: memberId, gym: req.gymId });
+  } else if (qrCode) {
+    const match = String(qrCode).trim().match(/^GYMSMART:([A-Z0-9-]{1,40})$/i);
+    if (!match) throw new AppError('Invalid member QR code', 400);
+    member = await Member.findOne({ gym: req.gymId, memberCode: match[1] });
+  } else {
+    throw new AppError('Member or member QR code is required', 400);
+  }
+  if (!member || member.membershipStatus === 'archived') {
+    throw new AppError('Member not found', 404);
+  }
+
+  const key = dateKey();
+  const existing = await Attendance.findOne({ gym: req.gymId, member: member._id, dateKey: key });
+  if (existing) {
+    throw new AppError('This member is already checked in today', 409);
+  }
+
+  const record = await Attendance.create({
+    gym: req.gymId,
+    member: member._id,
+    checkInAt: new Date(),
+    dateKey: key,
+  });
+  await logActivity(req.gymId, req.user._id, 'Check-in', 'Attendance', record._id, {
+    member: member.fullName,
+  });
+  const populated = await record.populate('member', 'fullName memberCode');
+  res.status(201).json(populated);
+});
+
+export const checkOut = asyncHandler(async (req, res) => {
+  const record = await Attendance.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!record) throw new AppError('Attendance record not found', 404);
+  if (record.checkOutAt) throw new AppError('Already checked out', 400);
+  record.checkOutAt = new Date();
+  await record.save();
+  res.json(await record.populate('member', 'fullName memberCode'));
+});
+
+export const listAttendance = asyncHandler(async (req, res) => {
+  const { date, q, page = 1, limit = 20 } = req.query;
+  const filter = { gym: req.gymId };
+  if (date) filter.dateKey = date;
+  else filter.dateKey = dateKey();
+
+  if (q) {
+    const safeQ = escapeRegex(q);
+    const members = await Member.find({
+      gym: req.gymId,
+      $or: [
+        { fullName: { $regex: safeQ, $options: 'i' } },
+        { memberCode: { $regex: safeQ, $options: 'i' } },
+        { phone: { $regex: safeQ, $options: 'i' } },
+      ],
+    }).select('_id');
+    filter.member = { $in: members.map((m) => m._id) };
+  }
+
+  const skip = (Number(page) - 1) * Number(limit);
+  const [items, total] = await Promise.all([
+    Attendance.find(filter)
+      .populate('member', 'fullName memberCode phone')
+      .sort({ checkInAt: -1 })
+      .skip(skip)
+      .limit(Number(limit)),
+    Attendance.countDocuments(filter),
+  ]);
+
+  res.json({ items, total, page: Number(page), pages: Math.ceil(total / Number(limit)) || 1 });
+});
+
+export const attendanceStats = asyncHandler(async (req, res) => {
+  const today = startOfDay();
+  const week = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = addDays(today, -i);
+    const key = dateKey(d);
+    const count = await Attendance.countDocuments({ gym: req.gymId, dateKey: key });
+    week.push({ day: d.toLocaleString('en-PK', { weekday: 'short' }), count, dateKey: key });
+  }
+  const monthCount = await Attendance.countDocuments({
+    gym: req.gymId,
+    checkInAt: { $gte: startOfMonth(), $lte: endOfMonth() },
+  });
+  res.json({ week, monthCount, today: week[week.length - 1]?.count || 0 });
+});
