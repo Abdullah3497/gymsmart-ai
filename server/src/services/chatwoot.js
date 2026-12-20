@@ -259,7 +259,7 @@ async function claimContactMapping({ gymId, memberId, config, now = new Date() }
         nextAttemptAt: now,
       },
     },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
   );
 
   if (mapping.accountId !== config.accountId || mapping.inboxId !== config.inboxId) {
@@ -290,7 +290,7 @@ async function claimContactMapping({ gymId, memberId, config, now = new Date() }
       },
       $inc: { attemptCount: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimed) throw new ChatwootServiceError('chatwoot_contact_sync_in_progress', { statusCode: 409 });
@@ -378,7 +378,7 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
           syncLeaseUntil: null,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new ChatwootServiceError('chatwoot_contact_lease_lost', { retryable: true });
     return updated;
@@ -423,7 +423,7 @@ async function mapConversation({ config, contact, member, gymId, fetchImpl }) {
         conversationLeaseUntil: new Date(now.getTime() + config.timeout * 3),
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!locked) throw new ChatwootServiceError('chatwoot_conversation_sync_in_progress', { retryable: true });
 
@@ -490,7 +490,7 @@ async function mapConversation({ config, contact, member, gymId, fetchImpl }) {
           },
           $set: { status, lastMessageAt: new Date() },
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
       );
     } catch (error) {
       if (error.code !== 11000) throw error;
@@ -541,7 +541,7 @@ async function syncOutboundMessage({ config, outbound, member, contact, fetchImp
           syncStatus: 'pending',
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   } catch (error) {
     if (error.code !== 11000) throw error;
@@ -600,7 +600,7 @@ async function syncOutboundMessage({ config, outbound, member, contact, fetchImp
         sentAt: outbound.sentAt || new Date(),
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   return { conversation, message };
 }
@@ -820,7 +820,7 @@ export async function processChatwootWebhook(req) {
           },
           $set: { status: conversationStatus, lastMessageAt: eventTime(message.created_at) },
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
       );
       if (
         mappedConversation.gym.toString() !== mapping.gym.toString() ||
@@ -874,7 +874,7 @@ export async function processChatwootWebhook(req) {
           sentAt: eventTime(message.created_at),
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     logEvent('info', 'chatwoot_webhook_message_synced', {
@@ -915,7 +915,7 @@ async function processOutboundJob(candidate, { config, fetchImpl, now }) {
       },
       $inc: { attemptCount: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimed) return false;
 
@@ -986,7 +986,7 @@ async function ensureInboundSyncJob(message) {
         nextAttemptAt: new Date(),
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 }
 
@@ -1012,7 +1012,7 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
       },
       $inc: { attemptCount: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimed) return false;
 
@@ -1053,7 +1053,7 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
           syncStatus: 'pending',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updatedLocalMessage) {
       throw new ChatwootServiceError('chatwoot_inbound_message_missing', { statusCode: 404 });
@@ -1316,7 +1316,7 @@ export async function retryChatwootSync({ outboxId, gymId }) {
   const updated = await ChatwootSyncJob.findOneAndUpdate(
     { _id: job._id, gym: gymId, status: 'failed', attemptCount: { $lt: maxAttempts() } },
     { $set: { status: 'queued', nextAttemptAt: new Date(), lastError: '' } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) throw new AppError('Chatwoot sync status changed; reload before retrying', 409);
   return updated;

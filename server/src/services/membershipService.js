@@ -11,7 +11,7 @@ export async function nextMemberCode(gym) {
   const updated = await Gym.findOneAndUpdate(
     { _id: gym._id },
     { $inc: { memberSeq: 1 } },
-    { new: true, projection: { memberSeq: 1 } }
+    { returnDocument: 'after', projection: { memberSeq: 1 } }
   );
   if (!updated) throw new AppError('Gym not found', 404);
   gym.memberSeq = updated.memberSeq;

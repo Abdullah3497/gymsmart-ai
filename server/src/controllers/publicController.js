@@ -212,7 +212,7 @@ export const updateInquiryStatus = asyncHandler(async (req, res) => {
   const inquiry = await GymInquiry.findOneAndUpdate(
     { _id: req.params.id, gym: req.gymId },
     { $set: { status } },
-    { new: true }
+    { returnDocument: 'after' }
   ).populate('interestedPlan', 'name pricePkr durationDays');
   if (!inquiry) throw new AppError('Inquiry not found', 404);
   await logActivity(req.gymId, req.user._id, `Updated inquiry status to ${status}`, 'GymInquiry', inquiry._id);

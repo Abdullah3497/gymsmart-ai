@@ -233,7 +233,7 @@ async function recordWithTransaction(input) {
           },
         },
         { $inc: { paidTotalMinor: input.amountMinor } },
-        { new: true, session, runValidators: true }
+        { returnDocument: 'after', session, runValidators: true }
       );
       if (!updatedMembership) {
         throw new AppError('Membership balance changed; reload before recording another payment', 409);
@@ -303,7 +303,7 @@ async function recordWithoutTransaction(input) {
       },
     },
     { $inc: { paidTotalMinor: input.amountMinor } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!claimed) {
     const duplicate = await findExistingPayment(input.gymId, input.idempotencyKey);

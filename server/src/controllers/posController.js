@@ -260,7 +260,7 @@ export const createSale = asyncHandler(async (req, res) => {
       const updated = await Product.findOneAndUpdate(
         { _id: productId, gym: req.gymId, isActive: true, stockQty: { $gte: qty } },
         { $inc: { stockQty: -qty } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) {
         const exists = await Product.findOne({ _id: productId, gym: req.gymId }).select('name isActive stockQty');
@@ -289,7 +289,7 @@ export const createSale = asyncHandler(async (req, res) => {
     const seqGym = await Gym.findOneAndUpdate(
       { _id: req.gymId },
       { $inc: { posSeq: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     const receiptNumber = `POS-${String(seqGym.posSeq).padStart(4, '0')}`;
 

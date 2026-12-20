@@ -61,7 +61,7 @@ export async function ensureApprovedFollowUpOutbox({ followUpId, gymId }) {
       (await FollowUp.findOneAndUpdate(
         { _id: followUp._id, gym: gymId, status: 'approved' },
         { $set: { status: 'queued', queuedAt: outbound.queuedAt } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )) || (await FollowUp.findOne({ _id: followUpId, gym: gymId }));
   }
 
@@ -94,7 +94,7 @@ export async function approveFollowUp({ followUpId, gymId, approverId, editedMes
           lastError: '',
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!followUp) {
       followUp = await FollowUp.findOne({ _id: followUpId, gym: gymId });
@@ -116,7 +116,7 @@ export async function rejectFollowUp({ followUpId, gymId, rejectedBy }) {
   const rejected = await FollowUp.findOneAndUpdate(
     { _id: followUpId, gym: gymId, status: 'draft' },
     { $set: { status: 'rejected', rejectedBy, rejectedAt: new Date() } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (rejected) return rejected;
 
@@ -199,7 +199,7 @@ export async function transitionOutboundMessage({
   const updated = await OutboundMessage.findOneAndUpdate(
     { _id: outbound._id, gym: gymId, status: outbound.status },
     update,
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!updated) throw conflict('Outbound message status changed; reload before retrying');
 
@@ -218,7 +218,7 @@ export async function transitionOutboundMessage({
         ...(nextStatus === 'sent' || nextStatus === 'delivered' ? { lastError: '' } : {}),
       },
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!followUp) throw conflict('Outbound message changed but its follow-up status could not be synchronized');
 
@@ -243,7 +243,7 @@ export async function ensureChatwootSyncJob(outbound, now = new Date()) {
         nextAttemptAt: now,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
   if (
     !job ||

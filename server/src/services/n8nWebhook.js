@@ -232,7 +232,7 @@ async function deliverOne(candidate, { fetchImpl = fetch, now = new Date() } = {
       $set: { n8nDispatchStatus: 'sending', n8nLastAttemptAt: now },
       $inc: { n8nDispatchAttempts: 1, n8nTotalDispatchAttempts: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimed) return false;
 
@@ -427,7 +427,7 @@ export async function retryDeadLetterN8nEvent({ outboxId, gymId, actorId }) {
         },
       },
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!updated) throw new AppError('n8n event status changed; reload before retrying', 409);
   return updated;
