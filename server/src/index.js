@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 
 dns.setServers(['8.8.8.8', '8.8.4.4']);
-import 'dotenv/config';
+import { productionConfigProblems } from './config/env.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -80,6 +80,13 @@ const port = Number(process.env.PORT) || 5000;
 export { app };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.env.NODE_ENV === 'production') {
+    const problems = productionConfigProblems();
+    if (problems.length) {
+      console.error(`Refusing to start with insecure production configuration:\n- ${problems.join('\n- ')}`);
+      process.exit(1);
+    }
+  }
   connectDb(process.env.MONGODB_URI)
     .then(() => {
       startN8nDeliveryWorker();

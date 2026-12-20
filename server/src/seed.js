@@ -1,6 +1,8 @@
-import 'dotenv/config';
+import './config/env.js';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { connectDb } from './config/db.js';
 import {
   Gym,
@@ -26,23 +28,30 @@ import { slugify } from './services/gymSlug.js';
 const DEMO_PASSWORD = 'Demo@12345';
 
 async function reset() {
-  await Promise.all([
-    Gym.deleteMany({}),
-    User.deleteMany({}),
-    MembershipPlan.deleteMany({}),
-    Member.deleteMany({}),
-    Membership.deleteMany({}),
-    Attendance.deleteMany({}),
-    Payment.deleteMany({}),
-    FollowUp.deleteMany({}),
-    OutboundMessage.deleteMany({}),
-    ActivityLog.deleteMany({}),
-    AIConversation.deleteMany({}),
-    GymInquiry.deleteMany({}),
-    RenewalRequest.deleteMany({}),
-    Product.deleteMany({}),
-    PosSale.deleteMany({}),
-  ]);
+  // Clears every GymSmart collection, including integration mappings and webhook receipts,
+  // so no orphaned Chatwoot/WAHA records survive a demo reset.
+  await Promise.all(Object.values(mongoose.models).map((model) => model.deleteMany({})));
+}
+
+export function seedTargetProblem(uri, { env = process.env, argv = process.argv } = {}) {
+  if (env.NODE_ENV === 'production') {
+    return 'Seeding is disabled when NODE_ENV=production because it deletes all data.';
+  }
+  let host = '';
+  try {
+    host = new URL(uri.replace(/^mongodb(\+srv)?:/, 'http:')).hostname;
+  } catch {
+    return 'MONGODB_URI could not be parsed.';
+  }
+  const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
+  if (!local && !argv.includes('--allow-remote-reset')) {
+    return (
+      `Refusing to wipe the non-local database at "${host}". ` +
+      'The seed deletes ALL gyms, users, members and payments. ' +
+      'If this is a disposable demo database, re-run with: npm run seed -- --allow-remote-reset'
+    );
+  }
+  return null;
 }
 
 async function seedGym({
@@ -258,6 +267,8 @@ async function run() {
   if (!process.env.MONGODB_URI) {
     throw new Error('MONGODB_URI is missing');
   }
+  const problem = seedTargetProblem(process.env.MONGODB_URI);
+  if (problem) throw new Error(problem);
   await connectDb(process.env.MONGODB_URI);
   await reset();
 
@@ -392,7 +403,11 @@ async function run() {
   await mongoose.disconnect();
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const invokedDirectly =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  run().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}
