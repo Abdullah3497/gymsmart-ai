@@ -40,6 +40,10 @@ npm run seed
 npm run dev
 ```
 
+> **`npm run seed` deletes every gym, user, member and payment** in the target database before inserting demo data.
+> It refuses to run when `NODE_ENV=production`, and refuses non-local databases (such as MongoDB Atlas) unless you
+> explicitly pass `npm run seed -- --allow-remote-reset`. Only do that for a disposable demo database.
+
 API: `http://localhost:5000/api/health`
 
 ### 2. Frontend (second terminal)
@@ -95,9 +99,11 @@ docs/API.md REST reference
 | --- | --- | --- |
 | server | `npm run dev` | API with `--watch` |
 | server | `npm start` | Production-style start |
-| server | `npm run seed` | Reset DB with demo gyms |
-| server | `npm test` | Backend tests using an isolated in-memory MongoDB |
+| server | `npm run seed` | **Wipe** and reseed a local DB with demo gyms (guarded, see above) |
+| server | `npm test` | Backend unit/API tests (isolated in-memory MongoDB, mocked providers) |
+| server | `npm run e2e` | Local end-to-end run: real API process, MongoDB replica set, local n8n/WAHA stand-ins |
 | client | `npm run dev` | Vite |
+| client | `npm test` | Frontend component tests (Vitest + Testing Library) |
 | client | `npm run build` | Production build |
 
 ### Backend tests
@@ -108,7 +114,14 @@ From the `server` directory, run:
 npm test
 ```
 
-The test suite uses `mongodb-memory-server` with a dedicated `gymsmart_test` database. It does not connect to `MONGODB_URI` or make Gemini API calls.
+The test suite uses `mongodb-memory-server` with dedicated in-memory databases. Under `NODE_ENV=test` the server does
+**not** load `server/.env`, so tests never see real credentials, `MONGODB_URI`, Gemini, WAHA or n8n endpoints.
+The MongoDB test binary (8.2.6) is cached in `server/node_modules/.cache/mongodb-memory-server`. The first run on a new
+machine downloads it once (about 800 MB unpacked).
+
+`npm run e2e` starts the real API (`src/index.js`) against an in-memory MongoDB **replica set**, so payments run inside
+transactions as they do on Atlas. It drives owner, staff, member and visitor workflows plus the full
+approval → n8n → dispatch → WAHA → delivery-ack → inbound chain against local stand-ins. No external network calls are made.
 
 ### Optional WAHA setup
 
@@ -127,17 +140,27 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
 
 ### 2. Google Gemini API
 - Generate an API key in Google AI Studio.
-- Set `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-2.0-flash` in backend environment variables (never in `client/.env`).
+- Set `GEMINI_API_KEY` in the backend environment (never in `client/.env`).
+- Prefer a stable model for production (code default: `gemini-2.5-flash`). Preview models can be withdrawn without notice.
+- Optional `GEMINI_TIMEOUT_MS` (default 20000). If Gemini is slow, out of quota or misconfigured, AI endpoints return
+  `503` with a safe message and every non-AI feature keeps working.
 
 ### 3. Backend (Node.js / Express — Render, Railway, Fly.io, or VPS)
-- Deploy `server/` with `npm install --omit=dev` and start command `npm start`.
+- Deploy `server/` with `npm install --omit=dev` and start command `npm start`. Node.js 20 or newer.
+- The server **refuses to start** in production if `JWT_SECRET` is shorter than 32 characters or a placeholder, or if
+  `MONGODB_URI` or `CLIENT_ORIGIN` is missing.
+- Health check: `GET /api/health`.
+- Background workers (n8n delivery, Chatwoot sync, renewal recovery) run inside the API process. Their job claims are
+  atomic MongoDB updates, which are designed to prevent double sends across instances. Multi-instance operation has
+  not been load-tested; a single instance is the verified configuration.
 - Required production env vars (`server/.env.example`):
   - `NODE_ENV=production`
   - `PORT=5000`
   - `CLIENT_ORIGIN=https://your-frontend-domain.com`
   - `MONGODB_URI=...`
-  - `JWT_SECRET=<at least 32 random bytes>`
-  - `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY=<64 hex chars>`
+  - `JWT_SECRET=<at least 32 random bytes>` (generate: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`)
+  - `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY=<64 hex chars>` (required only if gyms will connect Chatwoot; back it up)
+- `CLIENT_ORIGIN` may list several comma-separated origins. In production, only listed origins pass CORS.
 - Optional integration env vars (HTTPS required in production):
   - `N8N_WEBHOOK_URL` and `N8N_WEBHOOK_SECRET` (same >=32 char HMAC secret in n8n)
   - `WAHA_API_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`
@@ -146,6 +169,13 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
 - Build `client/` using `npm run build` (outputs `client/dist/`).
 - Set `VITE_API_URL=https://your-backend-domain.com/api`.
 - Configure SPA fallback rewrites (`/* -> /index.html`) so `/gym/:slug`, `/portal`, and `/app/*` routes load directly.
+- Pages are code-split per route; serve `dist/assets/*` with long-lived cache headers (file names are content-hashed).
+
+### 5. Before go-live
+- `cd server && npm test && npm run e2e` and `cd client && npm test && npm run build` all pass.
+- `npm audit --omit=dev` in `server/` reports 0 vulnerabilities.
+- Never run `npm run seed` against the production database.
+- Back up the Atlas cluster (enable continuous backup) and keep `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY` in your secret manager.
 
 ## Pricing (illustrative)
 
