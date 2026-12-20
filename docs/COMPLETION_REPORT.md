@@ -13,7 +13,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 | Frontend build | Build | `cd client && npm run build` | Pass, no chunk-size warning |
 | Dependency audit | `npm audit` | server (prod deps) and client | **0 vulnerabilities** (were 2 critical in each) |
 | Gemini | **Live provider** | one-off script | Valid key answers (`gemini-3-flash-preview`, ~1.4 s); invalid key → `503 GEMINI_AUTH` |
-| Chatwoot | **Not live**: needs account credentials | | Signature format checked against Chatwoot source |
+| Chatwoot | **Live provider** (self-hosted CE 4.21 in Docker) | manual | Contact sync, renewal private notes, and a signed `message_created` webhook accepted (2xx) |
 | WAHA / n8n | **Not live**: Docker not running; needs paired test number and n8n workflow | | Full chain verified against local stand-ins only |
 | Manual browser testing | **Not performed** | | No browser automation was available in this session |
 
@@ -70,7 +70,7 @@ Verified through automated API tests and the end-to-end run, not by clicking thr
 | Integration | Status | What is needed |
 | --- | --- | --- |
 | **Gemini** | ✅ Live-verified (valid key works; invalid-key, quota, timeout and outage handling tested) | Consider a stable model instead of `gemini-3-flash-preview` for production |
-| **Chatwoot** | ⏸ Code complete and tested with mocks; not connected live | Chatwoot URL, account ID, API-inbox ID, access token, webhook secret; `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY` in `server/.env` (see `docs/CHATWOOT.md`) |
+| **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): 3 contacts synced, renewal private notes created, signed webhook accepted by GymSmart | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Inbound WhatsApp → Chatwoot still needs a live WAHA inbound message |
 | **WAHA** | ⏸ Verified against a local protocol stand-in only | Docker Desktop running, WAHA container, **dedicated test WhatsApp number** paired by QR |
 | **n8n** | ⏸ Verified against a local protocol stand-in only | Running n8n with a workflow that verifies the GymSmart HMAC and calls the signed dispatch (the repo has no workflow export yet) |
 
@@ -102,7 +102,8 @@ Remaining recommendations (not changed; each is a product or architecture decisi
 
 ## 7. Remaining issues
 
-1. Live Chatwoot, WAHA and n8n verification (blocked on credentials and devices).
+1. Live n8n verification, plus a live WAHA inbound message flowing through to Chatwoot. Outbound WAHA sends are working:
+   the renewal notes in Chatwoot exist only after WAHA accepted the message.
 2. Manual browser and responsive testing on real devices; no browser automation was available.
 3. No n8n workflow export in the repo.
 4. Security recommendations in §5.
