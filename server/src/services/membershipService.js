@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Member, Membership, MembershipPlan, Payment } from '../models/index.js';
+import { Gym, Member, Membership, MembershipPlan, Payment } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { addGymDays, startOfGymDay } from '../utils/dates.js';
 import { derivePaymentStatus, toMinorUnits, validateInitialPayment } from './paymentLedger.js';
@@ -7,9 +7,15 @@ import { derivePaymentStatus, toMinorUnits, validateInitialPayment } from './pay
 export { derivePaymentStatus } from './paymentLedger.js';
 
 export async function nextMemberCode(gym) {
-  gym.memberSeq += 1;
-  await gym.save();
-  return `GS-${String(gym.memberSeq).padStart(4, '0')}`;
+  // Atomic increment: concurrent member creation must never reuse a sequence number.
+  const updated = await Gym.findOneAndUpdate(
+    { _id: gym._id },
+    { $inc: { memberSeq: 1 } },
+    { new: true, projection: { memberSeq: 1 } }
+  );
+  if (!updated) throw new AppError('Gym not found', 404);
+  gym.memberSeq = updated.memberSeq;
+  return `GS-${String(updated.memberSeq).padStart(4, '0')}`;
 }
 
 export async function syncExpiredMemberships(gymId) {

@@ -78,7 +78,7 @@ export const overview = asyncHandler(async (req, res) => {
   const revenueChart = [];
   for (let i = 5; i >= 0; i -= 1) {
     const d = new Date();
-    d.setMonth(d.getMonth() - i, 1);
+    d.setMonth(d.getMonth() - i, 15); // mid-month anchor: immune to timezone offsets
     const start = startOfMonth(d);
     const end = endOfMonth(d);
     const [agg] = await Payment.aggregate([
@@ -86,7 +86,7 @@ export const overview = asyncHandler(async (req, res) => {
       { $group: { _id: null, total: { $sum: '$amountPaid' } } },
     ]);
     revenueChart.push({
-      month: start.toLocaleString('en-PK', { month: 'short' }),
+      month: start.toLocaleString('en-PK', { month: 'short', timeZone: 'Asia/Karachi' }),
       revenue: agg?.total || 0,
     });
   }
@@ -97,7 +97,7 @@ export const overview = asyncHandler(async (req, res) => {
     const key = dateKey(d);
     const count = await Attendance.countDocuments({ gym: gymId, dateKey: key });
     attendanceChart.push({
-      day: d.toLocaleString('en-PK', { weekday: 'short' }),
+      day: d.toLocaleString('en-PK', { weekday: 'short', timeZone: 'Asia/Karachi' }),
       count,
     });
   }

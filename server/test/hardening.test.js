@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'gymsmart-test-only-secret-not-for-production';
+process.env.GEMINI_API_KEY = '';
+process.env.CHATWOOT_CREDENTIAL_ENCRYPTION_KEY = randomUUID().replace(/-/g, '').repeat(2);
+
+const { app } = await import('../src/index.js');
+const { setGeminiModelFactory } = await import('../src/services/gemini.js');
+const TEST_DB_NAME = 'gymsmart_hardening_test';
+let mongo;
+let server;
+let baseUrl;
+
+before(async () => {
+  mongo = await MongoMemoryServer.create({ instance: { dbName: TEST_DB_NAME } });
+  await mongoose.connect(mongo.getUri(TEST_DB_NAME), { dbName: TEST_DB_NAME });
+  assert.equal(mongoose.connection.name, TEST_DB_NAME);
+  await Promise.all(Object.values(mongoose.connection.models).map((m) => m.init()));
+  server = app.listen(0);
+  await once(server, 'listening');
+  baseUrl = `http://127.0.0.1:${server.address().port}/api`;
+});
+
+beforeEach(async () => {
+  await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
+});
+
+afterEach(() => {
+  setGeminiModelFactory(null);
+  delete process.env.GEMINI_TIMEOUT_MS;
+});
+
+after(async () => {
+  if (server) {
+    server.close();
+    await once(server, 'close');
+  }
+  if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
+  if (mongo) await mongo.stop();
+});
+
+async function request(path, { method = 'GET', token, body, rawBody } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
+  });
+  const data = await response.json();
+  return { response, data };
+}
+
+async function registerOwner() {
+  const suffix = randomUUID().slice(0, 8);
+  const { response, data } = await request('/auth/register', {
+    method: 'POST',
+    body: {
+      gymName: `Hardening Gym ${suffix}`,
+      ownerName: 'Owner',
+      email: `owner-${suffix}@gym.test`,
+      password: 'Password123!',
+    },
+  });
+  assert.equal(response.status, 201);
+  return data.token;
+}
+
+async function createStaff(ownerToken, permissions) {
+  const email = `staff-${randomUUID().slice(0, 8)}@gym.test`;
+  const created = await request('/staff', {
+    method: 'POST',
+    token: ownerToken,
+    body: { name: 'Staff', email, password: 'Password123!', permissions },
+  });
+  assert.equal(created.response.status, 201);
+  const login = await request('/auth/login', {
+    method: 'POST',
+    body: { email, password: 'Password123!' },
+  });
+  assert.equal(login.response.status, 200);
+  return login.data.token;
+}
+
+function fakeModel(generateContent) {
+  return () => ({ generateContent });
+}
+
+const okModel = fakeModel(async () => ({ response: { text: () => 'Verified answer.' } }));
+
+test('invalid identifiers, dates, and malformed JSON return 4xx instead of 500', async () => {
+  const token = await registerOwner();
+
+  const badId = await request('/members/not-an-object-id', { token });
+  assert.equal(badId.response.status, 400);
+
+  const badPlanFilter = await request('/members?planId=nope', { token });
+  assert.equal(badPlanFilter.response.status, 400);
+
+  const badDate = await request('/members', {
+    method: 'POST',
+    token,
+    body: { fullName: 'Date Test', phone: '03001234567', joiningDate: '2026-02-31' },
+  });
+  assert.equal(badDate.response.status, 400);
+  assert.equal(badDate.data.message, 'Invalid date');
+
+  const malformed = await request('/members', { method: 'POST', token, rawBody: '{"fullName":' });
+  assert.equal(malformed.response.status, 400);
+  assert.equal(malformed.data.message, 'Malformed JSON request body');
+});
+
+test('query-string operator objects are not passed to MongoDB and list limits are capped', async () => {
+  const token = await registerOwner();
+  for (let i = 0; i < 3; i += 1) {
+    const created = await request('/members', {
+      method: 'POST',
+      token,
+      body: { fullName: `Member ${i}`, phone: `0300123456${i}` },
+    });
+    assert.equal(created.response.status, 201);
+  }
+
+  // With the extended parser this became { $ne: 'x' } and matched every member.
+  const injected = await request('/members?status[$ne]=x', { token });
+  assert.equal(injected.response.status, 200);
+  assert.equal(injected.data.total, 3, 'unknown literal key is ignored, normal listing applies');
+  const injectedStatus = await request('/members?status=%7B%22%24ne%22%3A%22x%22%7D', { token });
+  assert.equal(injectedStatus.data.total, 0, 'a JSON-looking string is only a literal status value');
+
+  const huge = await request('/members?limit=1000000&page=abc', { token });
+  assert.equal(huge.response.status, 200);
+  assert.equal(huge.data.page, 1);
+  assert.equal(huge.data.items.length, 3);
+  assert.equal(huge.data.pages, 1);
+});
+
+test('concurrent member creation always yields unique member codes', async () => {
+  const token = await registerOwner();
+  const results = await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      request('/members', {
+        method: 'POST',
+        token,
+        body: { fullName: `Parallel ${i}`, phone: `0301000000${i}` },
+      })
+    )
+  );
+  for (const result of results) assert.equal(result.response.status, 201);
+  const codes = results.map((r) => r.data.memberCode);
+  assert.equal(new Set(codes).size, codes.length);
+});
+
+test('AI assistant does not reveal finances to staff without payments or reports permission', async () => {
+  const ownerToken = await registerOwner();
+  const aiOnlyStaff = await createStaff(ownerToken, { ai: true, payments: false, reports: false });
+  const financeStaff = await createStaff(ownerToken, { ai: true, payments: true });
+  setGeminiModelFactory(okModel);
+
+  for (const question of ['What is revenue this month?', 'Show outstanding balances', 'compare revenue with last month']) {
+    const denied = await request('/ai/chat', { method: 'POST', token: aiOnlyStaff, body: { message: question } });
+    assert.equal(denied.response.status, 403, question);
+    assert.equal(denied.data.facts, undefined);
+  }
+
+  const allowedNonFinance = await request('/ai/chat', {
+    method: 'POST',
+    token: aiOnlyStaff,
+    body: { message: 'How many active members?' },
+  });
+  assert.equal(allowedNonFinance.response.status, 200);
+  assert.equal(allowedNonFinance.data.tool, 'get_active_member_count');
+
+  const financeAllowed = await request('/ai/chat', {
+    method: 'POST',
+    token: financeStaff,
+    body: { message: 'What is revenue this month?' },
+  });
+  assert.equal(financeAllowed.response.status, 200);
+  assert.equal(financeAllowed.data.tool, 'get_month_revenue');
+
+  const ownerAllowed = await request('/ai/chat', {
+    method: 'POST',
+    token: ownerToken,
+    body: { message: 'Show outstanding balances' },
+  });
+  assert.equal(ownerAllowed.response.status, 200);
+});
+
+test('AI chat validates message type and length', async () => {
+  const token = await registerOwner();
+  setGeminiModelFactory(okModel);
+  assert.equal((await request('/ai/chat', { method: 'POST', token, body: { message: { a: 1 } } })).response.status, 400);
+  assert.equal((await request('/ai/chat', { method: 'POST', token, body: { message: '   ' } })).response.status, 400);
+  assert.equal(
+    (await request('/ai/chat', { method: 'POST', token, body: { message: 'x'.repeat(1001) } })).response.status,
+    400
+  );
+});
+
+test('Gemini quota, invalid key, timeout, and outage fail with 503 while the app stays usable', async () => {
+  const token = await registerOwner();
+  const cases = [
+    { error: Object.assign(new Error('[429 Too Many Requests] quota'), { status: 429 }), match: /quota/i },
+    { error: Object.assign(new Error('[400 Bad Request] API key not valid. Please pass a valid API key.'), { status: 400 }), match: /API key/i },
+    { error: Object.assign(new Error('[500 Internal Server Error]'), { status: 500 }), match: /temporarily unavailable/i },
+  ];
+  for (const { error, match } of cases) {
+    setGeminiModelFactory(fakeModel(async () => { throw error; }));
+    const chat = await request('/ai/chat', { method: 'POST', token, body: { message: 'How many active members?' } });
+    assert.equal(chat.response.status, 503);
+    assert.match(chat.data.message, match);
+    assert.doesNotMatch(chat.data.message, /API key not valid. Please pass/, 'raw provider text is not exposed');
+  }
+
+  process.env.GEMINI_TIMEOUT_MS = '50';
+  setGeminiModelFactory(fakeModel(() => new Promise(() => {})));
+  const started = Date.now();
+  const timedOut = await request('/ai/chat', { method: 'POST', token, body: { message: 'How many active members?' } });
+  assert.equal(timedOut.response.status, 503);
+  assert.match(timedOut.data.message, /too long/i);
+  assert.ok(Date.now() - started < 5000);
+
+  // Insights degrade gracefully: facts still returned, recommendations null, error explained.
+  setGeminiModelFactory(fakeModel(async () => { throw Object.assign(new Error('quota'), { status: 429 }); }));
+  const insights = await request('/ai/insights', { token });
+  assert.equal(insights.response.status, 200);
+  assert.equal(insights.data.recommendations, null);
+  assert.match(insights.data.geminiError, /quota/i);
+  assert.equal(insights.data.revenueTrend.length, 6);
+
+  // Core features keep working while AI is down.
+  assert.equal((await request('/members', { token })).response.status, 200);
+  assert.equal((await request('/dashboard', { token })).response.status, 200);
+});
+
+test('public chatbot and reminder drafts return 503 (not 500) when Gemini fails', async () => {
+  const token = await registerOwner();
+  const me = await request('/auth/me', { token });
+  const slug = me.data.gym.slug;
+  const member = await request('/members', {
+    method: 'POST',
+    token,
+    body: { fullName: 'Reminder Member', phone: '03001112233' },
+  });
+  setGeminiModelFactory(fakeModel(async () => { throw Object.assign(new Error('boom'), { status: 503 }); }));
+
+  const publicChat = await request(`/public/gyms/${slug}/chat`, { method: 'POST', body: { message: 'What plans?' } });
+  assert.equal(publicChat.response.status, 503);
+  assert.ok(Array.isArray(publicChat.data.suggestions));
+
+  const reminder = await request('/renewals/generate', {
+    method: 'POST',
+    token,
+    body: { memberId: member.data._id },
+  });
+  assert.equal(reminder.response.status, 503);
+});
+
+test('chart labels use the Pakistan calendar regardless of server timezone', async () => {
+  const token = await registerOwner();
+  const dashboard = await request('/dashboard', { token });
+  assert.equal(dashboard.response.status, 200);
+  const todayLabel = new Date().toLocaleString('en-PK', { weekday: 'short', timeZone: 'Asia/Karachi' });
+  assert.equal(dashboard.data.attendanceChart.at(-1).day, todayLabel);
+  const monthLabel = new Date().toLocaleString('en-PK', { month: 'short', timeZone: 'Asia/Karachi' });
+  assert.equal(dashboard.data.revenueChart.at(-1).month, monthLabel);
+  const labels = dashboard.data.revenueChart.map((m) => m.month);
+  assert.equal(new Set(labels).size, 6, 'six distinct months');
+});

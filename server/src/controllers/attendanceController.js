@@ -1,7 +1,7 @@
 import { Attendance, Member } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { escapeRegex } from '../middleware/validate.js';
+import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { logActivity } from '../services/activity.js';
 import { addDays, dateKey, startOfDay, startOfMonth, endOfMonth } from '../utils/dates.js';
 
@@ -50,7 +50,8 @@ export const checkOut = asyncHandler(async (req, res) => {
 });
 
 export const listAttendance = asyncHandler(async (req, res) => {
-  const { date, q, page = 1, limit = 20 } = req.query;
+  const { date, q } = req.query;
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20 });
   const filter = { gym: req.gymId };
   if (date) filter.dateKey = date;
   else filter.dateKey = dateKey();
@@ -68,17 +69,16 @@ export const listAttendance = asyncHandler(async (req, res) => {
     filter.member = { $in: members.map((m) => m._id) };
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
   const [items, total] = await Promise.all([
     Attendance.find(filter)
       .populate('member', 'fullName memberCode phone')
       .sort({ checkInAt: -1 })
       .skip(skip)
-      .limit(Number(limit)),
+      .limit(limit),
     Attendance.countDocuments(filter),
   ]);
 
-  res.json({ items, total, page: Number(page), pages: Math.ceil(total / Number(limit)) || 1 });
+  res.json({ items, total, page, pages: Math.ceil(total / limit) || 1 });
 });
 
 export const attendanceStats = asyncHandler(async (req, res) => {
@@ -88,7 +88,7 @@ export const attendanceStats = asyncHandler(async (req, res) => {
     const d = addDays(today, -i);
     const key = dateKey(d);
     const count = await Attendance.countDocuments({ gym: req.gymId, dateKey: key });
-    week.push({ day: d.toLocaleString('en-PK', { weekday: 'short' }), count, dateKey: key });
+    week.push({ day: d.toLocaleString('en-PK', { weekday: 'short', timeZone: 'Asia/Karachi' }), count, dateKey: key });
   }
   const monthCount = await Attendance.countDocuments({
     gym: req.gymId,

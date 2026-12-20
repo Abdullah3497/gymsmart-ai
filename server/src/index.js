@@ -20,6 +20,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
 app.set('trust proxy', 1);
+// Flat query strings only: prevents `?status[$ne]=x` from becoming a MongoDB operator object.
+app.set('query parser', 'simple');
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(

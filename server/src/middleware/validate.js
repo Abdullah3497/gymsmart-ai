@@ -16,3 +16,10 @@ export function requireFields(fields) {
     next();
   };
 }
+
+/** Parse page/limit query values into safe positive integers with an upper bound. */
+export function parsePagination(query = {}, { defaultLimit = 20, maxLimit = 200 } = {}) {
+  const page = Math.max(1, Math.trunc(Number(query.page)) || 1);
+  const limit = Math.min(maxLimit, Math.max(1, Math.trunc(Number(query.limit)) || defaultLimit));
+  return { page, limit, skip: (page - 1) * limit };
+}

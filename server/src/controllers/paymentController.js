@@ -1,7 +1,7 @@
 import { Gym, Member, Payment } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { escapeRegex } from '../middleware/validate.js';
+import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { logActivity } from '../services/activity.js';
 import {
   recordMembershipPayment,
@@ -10,7 +10,8 @@ import {
 import { endOfMonth, startOfMonth } from '../utils/dates.js';
 
 export const listPayments = asyncHandler(async (req, res) => {
-  const { status, q, page = 1, limit = 12 } = req.query;
+  const { status, q } = req.query;
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 12 });
   const filter = { gym: req.gymId };
   if (status && status !== 'all') filter.status = status;
   if (q) {
@@ -24,7 +25,6 @@ export const listPayments = asyncHandler(async (req, res) => {
     }).select('_id');
     filter.member = { $in: members.map((m) => m._id) };
   }
-  const skip = (Number(page) - 1) * Number(limit);
   const [items, total] = await Promise.all([
     Payment.find(filter)
       .populate('member', 'fullName memberCode')
@@ -32,10 +32,10 @@ export const listPayments = asyncHandler(async (req, res) => {
       .populate('membership', 'pricePkr startDate endDate')
       .sort({ paidAt: -1 })
       .skip(skip)
-      .limit(Number(limit)),
+      .limit(limit),
     Payment.countDocuments(filter),
   ]);
-  res.json({ items, total, page: Number(page), pages: Math.ceil(total / Number(limit)) || 1 });
+  res.json({ items, total, page, pages: Math.ceil(total / limit) || 1 });
 });
 
 export const createPayment = asyncHandler(async (req, res) => {

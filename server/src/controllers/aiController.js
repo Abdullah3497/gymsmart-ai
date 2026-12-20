@@ -16,10 +16,28 @@ import {
 import { syncExpiredMemberships } from '../services/membershipService.js';
 import { outstandingSummary } from '../services/paymentLedger.js';
 
+const FINANCE_TOOLS = new Set(['get_month_revenue', 'compare_month_revenue', 'get_pending_payments']);
+const MAX_CHAT_MESSAGE_LENGTH = 1000;
+
+export function canViewFinance(user) {
+  return user?.role === 'owner' || Boolean(user?.permissions?.payments || user?.permissions?.reports);
+}
+
 export const chat = asyncHandler(async (req, res) => {
-  if (!isGeminiConfigured()) throw new AppError(geminiUnavailableMessage(), 503);
-  const { message, conversationId } = req.body;
+  const { conversationId } = req.body || {};
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!message) throw new AppError('Message is required', 400);
+  if (message.length > MAX_CHAT_MESSAGE_LENGTH) {
+    throw new AppError(`Message must be ${MAX_CHAT_MESSAGE_LENGTH} characters or fewer`, 400);
+  }
+
+  const tool = pickTool(message);
+  // The dashboard hides revenue and balances from staff without payments/reports access;
+  // the assistant must not reveal the same figures through a different route.
+  if (FINANCE_TOOLS.has(tool) && !canViewFinance(req.user)) {
+    throw new AppError('Revenue and payment questions require payments or reports permission', 403);
+  }
+  if (!isGeminiConfigured()) throw new AppError(geminiUnavailableMessage(), 503);
 
   let conversation = conversationId
     ? await AIConversation.findOne({ _id: conversationId, gym: req.gymId, user: req.user._id })
@@ -32,7 +50,6 @@ export const chat = asyncHandler(async (req, res) => {
     });
   }
 
-  const tool = pickTool(message);
   const facts = await runTool(tool, req.gymId);
 
   const prompt = `You are GymSmart AI, an assistant for a gym owner in Pakistan.
@@ -81,15 +98,16 @@ export const insights = asyncHandler(async (req, res) => {
   const revenueTrend = [];
   for (let i = 5; i >= 0; i -= 1) {
     const d = new Date();
-    d.setMonth(d.getMonth() - i, 1);
-    const start = new Date(d.getFullYear(), d.getMonth(), 1);
-    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+    d.setMonth(d.getMonth() - i, 15); // mid-month anchor: immune to timezone offsets
+    // Use Pakistan gym-calendar month boundaries (same as the dashboard), not server-local time.
+    const start = startOfMonth(d);
+    const end = endOfMonth(d);
     const [agg] = await Payment.aggregate([
       { $match: { gym: gymId, paidAt: { $gte: start, $lte: end } } },
       { $group: { _id: null, total: { $sum: '$amountPaid' } } },
     ]);
     revenueTrend.push({
-      month: start.toLocaleString('en-PK', { month: 'short' }),
+      month: start.toLocaleString('en-PK', { month: 'short', timeZone: 'Asia/Karachi' }),
       revenue: agg?.total || 0,
     });
   }

@@ -15,7 +15,7 @@ import {
 } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { escapeRegex } from '../middleware/validate.js';
+import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { logActivity } from '../services/activity.js';
 import { buildMembershipBalances, validateInitialPayment } from '../services/paymentLedger.js';
@@ -31,9 +31,8 @@ export const listMembers = asyncHandler(async (req, res) => {
     q = '',
     status,
     planId,
-    page = 1,
-    limit = 10,
   } = req.query;
+  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 10 });
 
   const filter = { gym: req.gymId, membershipStatus: { $ne: 'archived' } };
   if (status === 'archived') {
@@ -52,13 +51,12 @@ export const listMembers = asyncHandler(async (req, res) => {
     ];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
   const [items, total] = await Promise.all([
     Member.find(filter)
       .populate('currentPlan', 'name durationDays pricePkr')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(Number(limit)),
+      .limit(limit),
     Member.countDocuments(filter),
   ]);
 
@@ -85,8 +83,8 @@ export const listMembers = asyncHandler(async (req, res) => {
   res.json({
     items,
     total,
-    page: Number(page),
-    pages: Math.ceil(total / Number(limit)) || 1,
+    page,
+    pages: Math.ceil(total / limit) || 1,
   });
 });
 
