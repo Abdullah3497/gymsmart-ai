@@ -106,7 +106,10 @@ The older shared variables (`CHATWOOT_BASE_URL`, `CHATWOOT_API_TOKEN`, `CHATWOOT
 
 Local development: plain `http://localhost` Chatwoot URLs are allowed only when `NODE_ENV` is not `production`. If
 Chatwoot runs in Docker and GymSmart runs on the host, set the webhook URL to
-`http://host.docker.internal:5000/api/integrations/chatwoot/webhook`.
+`http://host.docker.internal:5000/api/integrations/chatwoot/webhook` **and** add
+`SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` to Chatwoot's own `.env`, then recreate its `rails` and `sidekiq` containers.
+Chatwoot blocks webhooks to private addresses by default (sidekiq logs
+`Invalid webhook URL ... has no public ip addresses`). Use this setting only on a local, non-public Chatwoot.
 
 ## Troubleshooting
 
@@ -116,6 +119,7 @@ Chatwoot runs in Docker and GymSmart runs on the host, set the webhook URL to
 | Webhook deliveries get `401 Invalid Chatwoot webhook authentication headers` | Chatwoot version does not sign webhooks, or the webhook has no secret |
 | `401 Invalid Chatwoot webhook signature` | Secret in GymSmart does not match the webhook's secret. Copy it again; if you reset the secret in Chatwoot, re-enter it |
 | `401 Chatwoot webhook timestamp expired` | Server clocks differ by more than 5 minutes; enable NTP |
+| Chatwoot sidekiq log: `Invalid webhook URL ... has no public ip addresses` | Webhook targets a private host; for local Docker set `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` in Chatwoot (see above) |
 | `400 Invalid Chatwoot message event` | Webhook is for a different inbox than the one configured in GymSmart |
 | Contact sync fails with `chatwoot_http_401` | API token invalid or revoked |
 | Incoming messages never appear | Inbox is not an **API** inbox, member phone does not match the WhatsApp number, or the WAHA webhook is not configured |
