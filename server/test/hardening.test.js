@@ -341,3 +341,31 @@ test('Chatwoot-generated 24-char webhook secrets are accepted and verified exact
   const forged = await send(sign(`${chatwootSecret}x`));
   assert.equal(forged.status, 401);
 });
+
+test('deleting a member also removes their pending portal renewal requests', async () => {
+  const { RenewalRequest } = await import('../src/models/index.js');
+  const token = await registerOwner();
+  const me = await request('/auth/me', { token });
+  const plan = await request('/plans', { method: 'POST', token, body: { name: 'Monthly', durationDays: 30, pricePkr: 3000 } });
+  const member = await request('/members', {
+    method: 'POST',
+    token,
+    body: { fullName: 'Delete Me', phone: '03005551234', portalPassword: 'Member@12345' },
+  });
+  const login = await request('/portal/login', {
+    method: 'POST',
+    body: { gymSlug: me.data.gym.slug, identifier: member.data.memberCode, password: 'Member@12345' },
+  });
+  const renewal = await request('/portal/renewals', {
+    method: 'POST',
+    token: login.data.token,
+    body: { planId: plan.data._id },
+  });
+  assert.equal(renewal.response.status, 201);
+  assert.equal(await RenewalRequest.countDocuments({ member: member.data._id }), 1);
+
+  assert.equal((await request(`/members/${member.data._id}`, { method: 'DELETE', token })).response.status, 200);
+  assert.equal(await RenewalRequest.countDocuments({ member: member.data._id }), 0);
+  const dashboard = await request('/renewals', { token });
+  assert.equal(dashboard.data.counts.pendingRequests, 0);
+});

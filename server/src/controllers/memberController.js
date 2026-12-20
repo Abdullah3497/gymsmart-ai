@@ -3,6 +3,7 @@ import {
   ChatwootContact,
   ChatwootConversation,
   ChatwootMessage,
+  ChatwootInboundSyncJob,
   ChatwootSyncJob,
   Gym,
   Member,
@@ -12,6 +13,7 @@ import {
   Attendance,
   FollowUp,
   OutboundMessage,
+  RenewalRequest,
 } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -254,6 +256,8 @@ export const deleteMember = asyncHandler(async (req, res) => {
     ChatwootConversation.deleteMany({ gym: req.gymId, member: member._id }),
     ChatwootMessage.deleteMany({ gym: req.gymId, member: member._id }),
     ChatwootSyncJob.deleteMany({ gym: req.gymId, member: member._id }),
+    ChatwootInboundSyncJob.deleteMany({ gym: req.gymId, member: member._id }),
+    RenewalRequest.deleteMany({ gym: req.gymId, member: member._id }),
   ]);
   await member.deleteOne();
   await logActivity(req.gymId, req.user._id, 'Deleted member', 'Member', req.params.id);
