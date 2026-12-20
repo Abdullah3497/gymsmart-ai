@@ -1,3 +1,6 @@
+import { Link } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+
 export function Card({ children, className = '' }) {
   return (
     <div
@@ -170,4 +173,16 @@ export function statusTone(status) {
   if (status === 'delivered') return 'green';
   if (status === 'expired' || status === 'archived' || status === 'failed') return 'red';
   return 'slate';
+}
+
+export function BackLink({ to, children }) {
+  return (
+    <Link
+      to={to}
+      className="mb-3 inline-flex items-center gap-1.5 rounded-lg text-sm font-medium text-slate-500 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:text-slate-400"
+    >
+      <ArrowLeft size={16} aria-hidden="true" />
+      {children}
+    </Link>
+  );
 }

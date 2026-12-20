@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { Button, Card, PageHeader } from '../components/ui.jsx';
 
 const SUGGESTIONS = [
-  'How many active members do I have?',
-  'Which memberships expire this week?',
-  "What is my total revenue this month?",
-  'Which members have pending payments?',
-  'How many members attended today?',
-  'Which members require renewal follow-ups?',
-  "Compare this month's revenue with last month.",
+  { text: 'How many active members do I have?' },
+  { text: 'Which memberships expire this week?' },
+  { text: 'What is my total revenue this month?', finance: true },
+  { text: 'Which members have pending payments?', finance: true },
+  { text: 'How many members attended today?' },
+  { text: 'Which members require renewal follow-ups?' },
+  { text: "Compare this month's revenue with last month.", finance: true },
 ];
 
 export default function Assistant() {
   const toast = useToast();
+  const { can } = useAuth();
+  // Revenue/balance questions need the same access the dashboard requires for finance figures.
+  const canFinance = can('payments') || can('reports');
+  const suggestions = SUGGESTIONS.filter((s) => canFinance || !s.finance).map((s) => s.text);
   const [conversations, setConversations] = useState([]);
   const [current, setCurrent] = useState(null);
   const [input, setInput] = useState('');
@@ -96,7 +101,7 @@ export default function Assistant() {
             {busy && <p className="text-sm text-slate-500">Looking up verified gym data…</p>}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
-            {SUGGESTIONS.map((s) => (
+            {suggestions.map((s) => (
               <button
                 key={s}
                 type="button"
@@ -115,6 +120,8 @@ export default function Assistant() {
             }}
           >
             <input
+              maxLength={1000}
+              aria-label="Ask the assistant"
               className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               value={input}
               onChange={(e) => setInput(e.target.value)}

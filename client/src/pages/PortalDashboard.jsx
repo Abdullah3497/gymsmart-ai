@@ -131,8 +131,9 @@ export default function PortalDashboard() {
           </div>
           <div className="flex items-center gap-3">
             {gym.slug && (
-              <Link to={`/gym/${gym.slug}`} className="hidden text-xs font-medium text-accent hover:underline sm:inline">
-                Gym Storefront
+              <Link to={`/gym/${gym.slug}`} className="text-xs font-medium text-accent hover:underline">
+                <span className="sm:hidden">Storefront</span>
+                <span className="hidden sm:inline">Gym Storefront</span>
               </Link>
             )}
             <button

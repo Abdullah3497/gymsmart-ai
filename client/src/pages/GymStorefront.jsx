@@ -133,6 +133,12 @@ export default function GymStorefront() {
             </Link>
           </div>
         </div>
+        <nav aria-label="Page sections" className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 pb-3 text-sm md:hidden">
+          <a href="#plans" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Plans</a>
+          <a href="#facilities" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Facilities</a>
+          <a href="#contact" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Contact</a>
+          <Link to="/login" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700 sm:hidden">Staff Login</Link>
+        </nav>
       </header>
 
       <section className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-12 md:grid-cols-12 md:py-20">
@@ -218,7 +224,7 @@ export default function GymStorefront() {
         </div>
       </section>
 
-      <section id="plans" className="bg-white py-16">
+      <section id="plans" className="scroll-mt-32 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-dark">Membership Plans</p>
           <h2 className="mt-2 font-display text-3xl text-slate-900">Transparent Pricing in PKR</h2>
@@ -279,7 +285,7 @@ export default function GymStorefront() {
         </div>
       </section>
 
-      <section id="facilities" className="mx-auto max-w-6xl px-4 py-16">
+      <section id="facilities" className="scroll-mt-32 mx-auto max-w-6xl px-4 py-16">
         <div className="grid gap-10 lg:grid-cols-2">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-dark">Facilities</p>
@@ -315,7 +321,7 @@ export default function GymStorefront() {
         </div>
       </section>
 
-      <section id="contact" className="bg-white py-16">
+      <section id="contact" className="scroll-mt-32 bg-white py-16">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 md:grid-cols-2">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-dark">Get in touch</p>

@@ -18,7 +18,7 @@ import {
   Inbox,
   ExternalLink,
 } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 
@@ -129,7 +129,9 @@ export default function AppLayout() {
           </div>
         </header>
         <main className="p-4 md:p-8">
-          <Outlet />
+          <Suspense fallback={<p className="text-sm text-slate-500" role="status">Loading…</p>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

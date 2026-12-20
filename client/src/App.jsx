@@ -1,29 +1,39 @@
+import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import AppLayout from './layouts/AppLayout.jsx';
 import Landing from './pages/Landing.jsx';
-import PublicGyms from './pages/PublicGyms.jsx';
-import GymStorefront from './pages/GymStorefront.jsx';
-import PortalLogin from './pages/PortalLogin.jsx';
-import PortalDashboard from './pages/PortalDashboard.jsx';
-import Login from './pages/Login.jsx';
-import Register from './pages/Register.jsx';
-import Dashboard from './pages/Dashboard.jsx';
-import Members from './pages/Members.jsx';
-import MemberDetail from './pages/MemberDetail.jsx';
-import Plans from './pages/Plans.jsx';
-import Attendance from './pages/Attendance.jsx';
-import Payments from './pages/Payments.jsx';
-import Pos from './pages/Pos.jsx';
-import Inquiries from './pages/Inquiries.jsx';
-import Renewals from './pages/Renewals.jsx';
-import Assistant from './pages/Assistant.jsx';
-import Insights from './pages/Insights.jsx';
-import Staff from './pages/Staff.jsx';
-import Settings from './pages/Settings.jsx';
+const PublicGyms = lazy(() => import('./pages/PublicGyms.jsx'));
+const GymStorefront = lazy(() => import('./pages/GymStorefront.jsx'));
+const PortalLogin = lazy(() => import('./pages/PortalLogin.jsx'));
+const PortalDashboard = lazy(() => import('./pages/PortalDashboard.jsx'));
+const Login = lazy(() => import('./pages/Login.jsx'));
+const Register = lazy(() => import('./pages/Register.jsx'));
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
+const Members = lazy(() => import('./pages/Members.jsx'));
+const MemberDetail = lazy(() => import('./pages/MemberDetail.jsx'));
+const Plans = lazy(() => import('./pages/Plans.jsx'));
+const Attendance = lazy(() => import('./pages/Attendance.jsx'));
+const Payments = lazy(() => import('./pages/Payments.jsx'));
+const Pos = lazy(() => import('./pages/Pos.jsx'));
+const Inquiries = lazy(() => import('./pages/Inquiries.jsx'));
+const Renewals = lazy(() => import('./pages/Renewals.jsx'));
+const Assistant = lazy(() => import('./pages/Assistant.jsx'));
+const Insights = lazy(() => import('./pages/Insights.jsx'));
+const Staff = lazy(() => import('./pages/Staff.jsx'));
+const Settings = lazy(() => import('./pages/Settings.jsx'));
+
+function PageFallback() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center text-sm text-slate-500" role="status">
+      Loading…
+    </div>
+  );
+}
 
 export default function App() {
   return (
+    <Suspense fallback={<PageFallback />}>
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/gyms" element={<PublicGyms />} />
@@ -126,5 +136,6 @@ export default function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }

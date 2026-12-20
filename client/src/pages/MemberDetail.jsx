@@ -4,6 +4,7 @@ import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import {
+  BackLink,
   Badge,
   Button,
   Card,
@@ -26,6 +27,7 @@ export default function MemberDetail() {
     ? gym.paymentMethods
     : ['cash', 'bank_transfer', 'jazzcash', 'easypaisa'];
   const [pack, setPack] = useState(null);
+  const [loadError, setLoadError] = useState('');
   const [plans, setPlans] = useState([]);
   const [chatwootMessages, setChatwootMessages] = useState([]);
   const [chatwootSyncing, setChatwootSyncing] = useState(false);
@@ -86,14 +88,39 @@ export default function MemberDetail() {
   }
 
   useEffect(() => {
-    load().catch((e) => toast.error(e.response?.data?.message || 'Not found'));
+    setPack(null);
+    setLoadError('');
+    load().catch((e) => {
+      const message = e.response?.data?.message || 'This member profile could not be loaded.';
+      setLoadError(message);
+      toast.error(message);
+    });
   }, [id]);
 
-  if (!pack) return <p className="text-slate-500">Loading profile…</p>;
+  if (loadError) {
+    return (
+      <div>
+        <BackLink to="/app/members">Back to Members</BackLink>
+        <Card className="p-8 text-center">
+          <p className="font-medium text-slate-900 dark:text-white">Member not available</p>
+          <p className="mt-2 text-sm text-slate-500">{loadError}</p>
+        </Card>
+      </div>
+    );
+  }
+  if (!pack) {
+    return (
+      <div>
+        <BackLink to="/app/members">Back to Members</BackLink>
+        <p className="text-slate-500" role="status">Loading profile…</p>
+      </div>
+    );
+  }
   const { member, memberships, payments, attendance, membershipBalances = [] } = pack;
 
   return (
     <div>
+      <BackLink to="/app/members">Back to Members</BackLink>
       <PageHeader
         title={member.fullName}
         subtitle={member.memberCode}

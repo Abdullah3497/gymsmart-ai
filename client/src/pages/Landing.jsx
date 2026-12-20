@@ -72,6 +72,13 @@ export default function Landing() {
           </Link>
         </div>
       </header>
+      <nav aria-label="Site sections" className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 pb-3 text-sm md:hidden">
+        <a href="#features" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Product</a>
+        <a href="#pricing" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Pricing</a>
+        <a href="#faq" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">FAQ</a>
+        <Link to="/gyms" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Gym Storefronts</Link>
+        <Link to="/portal/login" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Member Portal</Link>
+      </nav>
 
       <section className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-12 md:grid-cols-2 md:py-20">
         <div>
