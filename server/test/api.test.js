@@ -1318,6 +1318,79 @@ test('signed n8n dispatch sends approved text through WAHA once and stores its p
   }
 });
 
+test('WAHA Core single-gym mode: only the bound gym uses the default session, outbound and inbound', async () => {
+  const restoreN8n = setN8nConfig();
+  const requests = [];
+  const waha = await startWahaMock(async (req, res, rawBody) => {
+    requests.push(JSON.parse(rawBody));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: { _serialized: 'true_923001234567@c.us_single-gym' } }));
+  });
+  const restoreWaha = setWahaConfig({ url: waha.url, session: 'default' });
+  const previousGymBinding = process.env.WAHA_SESSION_GYM_ID;
+
+  try {
+    const boundOwner = await registerOwner('Bound Gym Owner');
+    const otherOwner = await registerOwner('Other Gym Owner');
+    process.env.WAHA_SESSION_GYM_ID = boundOwner.gym._id.toString();
+
+    // Bound gym sends through WAHA Core's "default" session.
+    const bound = await createApprovedOutbox(boundOwner, '0300-1234567');
+    await transitionOutboundMessage({ outboundId: bound.outbound._id, gymId: boundOwner.gym._id, nextStatus: 'processing' });
+    const sent = await dispatchFromN8n(bound.outbound);
+    assert.equal(sent.response.status, 200);
+    assert.equal(sent.data.status, 'sent');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].session, 'default');
+
+    // Another gym must never borrow the bound gym's WhatsApp number.
+    const other = await createApprovedOutbox(otherOwner, '0301-7654321');
+    await transitionOutboundMessage({ outboundId: other.outbound._id, gymId: otherOwner.gym._id, nextStatus: 'processing' });
+    const refused = await dispatchFromN8n(other.outbound);
+    assert.equal(refused.response.status, 503);
+    assert.match(refused.data.message, /not configured for this gym/i);
+    assert.equal(requests.length, 1, 'nothing sent for the unbound gym');
+    assert.equal((await OutboundMessage.findById(other.outbound._id)).status, 'processing');
+
+    // Inbound on "default" maps only to the bound gym; per-gym session names are rejected in this mode.
+    const headers = { 'X-WAHA-Webhook-Secret': process.env.WAHA_WEBHOOK_SECRET };
+    const inbound = (session, id) => ({
+      event: 'message',
+      session,
+      payload: {
+        from: '923001234567@c.us',
+        fromMe: false,
+        id: { _serialized: `false_923001234567@c.us_${id}` },
+        body: 'Single-gym inbound test',
+        timestamp: Math.floor(Date.now() / 1000),
+      },
+    });
+    const received = await request('/integrations/waha/webhook', { method: 'POST', body: inbound('default', 'in-1'), extraHeaders: headers });
+    assert.equal(received.response.status, 200);
+    assert.equal(received.data.queued, true);
+    const stored = await ChatwootMessage.findOne({ providerMessageId: 'false_923001234567@c.us_in-1' });
+    assert.equal(stored.gym.toString(), boundOwner.gym._id.toString());
+
+    const perGym = await request('/integrations/waha/webhook', {
+      method: 'POST',
+      body: inbound(`gymsmart-${otherOwner.gym._id}`, 'in-2'),
+      extraHeaders: headers,
+    });
+    assert.equal(perGym.response.status, 404);
+
+    // Misconfigured binding fails closed.
+    process.env.WAHA_SESSION_GYM_ID = 'not-an-object-id';
+    const misconfigured = await request('/integrations/waha/webhook', { method: 'POST', body: inbound('default', 'in-3'), extraHeaders: headers });
+    assert.equal(misconfigured.response.status, 503);
+  } finally {
+    if (previousGymBinding === undefined) delete process.env.WAHA_SESSION_GYM_ID;
+    else process.env.WAHA_SESSION_GYM_ID = previousGymBinding;
+    restoreWaha();
+    restoreN8n();
+    await waha.close();
+  }
+});
+
 test('unapproved and cross-gym n8n dispatches are rejected before reaching WAHA', async () => {
   const restoreN8n = setN8nConfig();
   let requests = 0;

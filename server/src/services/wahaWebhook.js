@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { ChatwootInboundSyncJob, ChatwootMessage, Gym, Member, OutboundMessage } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { transitionOutboundMessage } from './renewalDispatch.js';
-import { normalizePakistaniWhatsAppNumber, wahaSessionForGym } from './waha.js';
+import { normalizePakistaniWhatsAppNumber, wahaSessionForGym, wahaSingleGymBinding } from './waha.js';
 
 function objectValue(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -85,11 +85,20 @@ export async function processWahaWebhook(req) {
   }
 
   const session = typeof body.session === 'string' ? body.session : '';
-  const match = /^gymsmart-([a-f\d]{24})$/i.exec(session);
-  if (!match) throw new AppError('Unknown WAHA session', 404);
-  const gymId = match[1].toLowerCase();
+  // The gym is derived only from server configuration/session naming, never from payload fields.
+  const single = wahaSingleGymBinding();
+  let gymId;
+  if (single) {
+    if (session !== single.session) throw new AppError('Unknown WAHA session', 404);
+    gymId = single.gymId;
+  } else {
+    const match = /^gymsmart-([a-f\d]{24})$/i.exec(session);
+    if (!match) throw new AppError('Unknown WAHA session', 404);
+    gymId = match[1].toLowerCase();
+  }
   const gym = await Gym.findById(gymId).select('_id');
-  if (!gym || wahaSessionForGym(gym._id) !== session.toLowerCase()) {
+  const expectedSession = gym ? wahaSessionForGym(gym._id) : '';
+  if (!gym || (single ? expectedSession !== session : expectedSession !== session.toLowerCase())) {
     throw new AppError('Unknown WAHA session', 404);
   }
 

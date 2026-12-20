@@ -50,9 +50,32 @@ function getWahaConfig(session) {
   };
 }
 
+/**
+ * Single-gym mode (for WAHA Core, which supports only one session, usually "default").
+ * Enabled only when BOTH WAHA_SESSION and WAHA_SESSION_GYM_ID are set. The named session is bound
+ * to exactly one gym; other gyms are refused rather than sharing that gym's WhatsApp number.
+ * Returns null when single-gym mode is off (multi-gym mode: one "gymsmart-<gymId>" session per gym).
+ */
+export function wahaSingleGymBinding() {
+  const session = String(process.env.WAHA_SESSION || '').trim();
+  const gymId = String(process.env.WAHA_SESSION_GYM_ID || '').trim().toLowerCase();
+  if (!session || !gymId) return null;
+  if (!/^[a-f\d]{24}$/.test(gymId) || !/^[A-Za-z0-9_-]{1,64}$/.test(session)) {
+    throw new AppError('WAHA_SESSION and WAHA_SESSION_GYM_ID are not configured correctly', 503);
+  }
+  return { session, gymId };
+}
+
 export function wahaSessionForGym(gymId) {
   const id = gymId?.toString?.() || '';
   if (!/^[a-f\d]{24}$/i.test(id)) throw new AppError('Invalid gym session mapping', 400);
+  const single = wahaSingleGymBinding();
+  if (single) {
+    if (id.toLowerCase() !== single.gymId) {
+      throw new AppError('WhatsApp (WAHA) is not configured for this gym', 503);
+    }
+    return single.session;
+  }
   return `gymsmart-${id.toLowerCase()}`;
 }
 

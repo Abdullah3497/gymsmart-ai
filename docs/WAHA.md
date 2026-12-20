@@ -24,12 +24,30 @@ The initialization command creates WAHA's private `.env` outside this repository
    - `WAHA_API_URL=http://127.0.0.1:3000` when the GymSmart server runs on the same host.
    - `WAHA_API_KEY` from the generated WAHA API key.
    - `WAHA_WEBHOOK_SECRET` as a high-entropy secret.
-   - `WAHA_SESSION` is retained for migration reference; GymSmart now derives a distinct session name from each gym ID.
+   - `WAHA_SESSION` and `WAHA_SESSION_GYM_ID`: leave `WAHA_SESSION_GYM_ID` empty for multi-gym mode (WAHA Plus). Set both for single-gym mode (WAHA Core); see below.
 5. Restart the GymSmart backend after changing deployment environment variables.
 
 If GymSmart runs in a container, `127.0.0.1` points to that container, not the WAHA container. Put both services on a private Docker network and configure `WAHA_API_URL` with WAHA's private service name. Do not expose WAHA's API port publicly. Production deployments should use HTTPS or a protected private network and a pinned, supported WAHA image version.
 
 Creating a session does not send a message. The automated test suite uses only local mocked WAHA responses. Do not test sending to a real contact during development. Any later live test must use a separate test number and explicit owner approval.
+
+## Single-gym mode (WAHA Core)
+
+WAHA Core (the free tier) supports only one session, named `default`, so it cannot run a `gymsmart-<gym ObjectId>` session per gym. To use WAHA Core with one gym, set:
+
+```text
+WAHA_SESSION=default
+WAHA_SESSION_GYM_ID=<that gym's ObjectId>
+```
+
+Then:
+- Only that gym sends through the `default` session. Sends from every other gym fail with `503 WhatsApp (WAHA) is not configured for this gym`.
+- Inbound webhooks must come from the `default` session and are mapped to that gym.
+- An invalid `WAHA_SESSION_GYM_ID` (not a 24-character hex ID) is rejected with 503 instead of guessing a gym.
+
+Leave `WAHA_SESSION_GYM_ID` empty to use the per-gym multi-session mode, which needs WAHA Plus.
+
+The WhatsApp account paired with WAHA is the **sender**. A member whose phone number is that same account sees GymSmart's messages only in their own "Message yourself" chat, with no notification. For a real delivery test, pair WAHA with the gym's number and send to a different test number.
 
 ## Inbound webhook setup
 
@@ -39,7 +57,7 @@ For every gym session, add a WAHA webhook pointing to `https://<gymsmart-host>/a
 X-WAHA-Webhook-Secret: <the WAHA_WEBHOOK_SECRET value>
 ```
 
-WAHA's `session` value must be exactly `gymsmart-<gym ObjectId>`. GymSmart rejects unknown sessions, verifies the secret using a constant-time comparison, ignores messages sent by the gym itself and unsupported/group messages, then resolves the sender only among members of that session's gym. Ambiguous or unmatched phone numbers are ignored. Text messages are durably queued for the matching gym's dedicated Chatwoot account; the webhook does not send a WhatsApp reply. Media without text captions is not synchronized.
+WAHA's `session` value must be exactly `gymsmart-<gym ObjectId>` (or, in single-gym mode, exactly `WAHA_SESSION`). GymSmart rejects unknown sessions, verifies the secret using a constant-time comparison, ignores messages sent by the gym itself and unsupported/group messages, then resolves the sender only among members of that session's gym. Ambiguous or unmatched phone numbers are ignored. Text messages are durably queued for the matching gym's dedicated Chatwoot account; the webhook does not send a WhatsApp reply. Media without text captions is not synchronized.
 
 Keep the WAHA API on a private network. The webhook secret is shared by the GymSmart WAHA webhook receiver; anyone who can read the WAHA webhook configuration can forge inbound events, so restrict WAHA dashboard and host access.
 

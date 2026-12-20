@@ -163,7 +163,7 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
 - `CLIENT_ORIGIN` may list several comma-separated origins. In production, only listed origins pass CORS.
 - Optional integration env vars (HTTPS required in production):
   - `N8N_WEBHOOK_URL` and `N8N_WEBHOOK_SECRET` (same >=32 char HMAC secret in n8n)
-  - `WAHA_API_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`
+  - `WAHA_API_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` (with WAHA Core, also `WAHA_SESSION=default` and `WAHA_SESSION_GYM_ID`; see docs/WAHA.md)
 
 ### 4. Frontend (React / Vite — Vercel, Netlify, or Cloudflare Pages)
 - Build `client/` using `npm run build` (outputs `client/dist/`).

@@ -6,7 +6,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 
 | Suite | Kind | Command | Result |
 | --- | --- | --- | --- |
-| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **68 / 68 pass** (55 existing + 13 new) |
+| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **69 / 69 pass** (55 existing + 14 new) |
 | Backend under UTC host timezone | Automated | `TZ=UTC npm test` | **66 / 66 pass** (run before the last 2 tests were added) |
 | Local end-to-end | Local integration: real API process, MongoDB replica set, local n8n/WAHA stand-ins | `cd server && npm run e2e` | **27 / 27 checks pass** |
 | Frontend components | Automated (Vitest + Testing Library) | `cd client && npm test` | **8 / 8 pass** |
@@ -14,7 +14,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 | Dependency audit | `npm audit` | server (prod deps) and client | **0 vulnerabilities** (were 2 critical in each) |
 | Gemini | **Live provider** | one-off script | Valid key answers (`gemini-3-flash-preview`, ~1.4 s); invalid key → `503 GEMINI_AUTH` |
 | Chatwoot | **Live provider** (self-hosted CE 4.21 in Docker) | manual | Contact sync, renewal private notes, and a signed `message_created` webhook accepted (2xx) |
-| WAHA / n8n | **Not live**: Docker not running; needs paired test number and n8n workflow | | Full chain verified against local stand-ins only |
+| WAHA / n8n | **WAHA outbound live** (Core, `default` session, single-gym mode); n8n not live: no workflow imported | | Full chain verified against local stand-ins only |
 | Manual browser testing | **Not performed** | | No browser automation was available in this session |
 
 Failed tests: none.
@@ -71,7 +71,7 @@ Verified through automated API tests and the end-to-end run, not by clicking thr
 | --- | --- | --- |
 | **Gemini** | ✅ Live-verified (valid key works; invalid-key, quota, timeout and outage handling tested) | Consider a stable model instead of `gemini-3-flash-preview` for production |
 | **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): 3 contacts synced, renewal private notes created, signed webhook accepted by GymSmart | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Inbound WhatsApp → Chatwoot still needs a live WAHA inbound message |
-| **WAHA** | ⏸ Verified against a local protocol stand-in only | Docker Desktop running, WAHA container, **dedicated test WhatsApp number** paired by QR |
+| **WAHA** | ⚠️ Partly live. WAHA Core 2026.11 `default` session is WORKING, and earlier renewal sends were accepted. WAHA Core has only one session, so single-gym mode (`WAHA_SESSION_GYM_ID`) was added and is covered by automated tests (69/69) but has **not yet been tried against the live WAHA**. No message has reached a second phone: WAHA is paired with the same number as the test member, so messages land in "Message yourself" | Set `WAHA_SESSION_GYM_ID` in `server/.env`, then send to a **second test number** that is not the paired account |
 | **n8n** | ⏸ Verified against a local protocol stand-in only | Running n8n with a workflow that verifies the GymSmart HMAC and calls the signed dispatch (the repo has no workflow export yet) |
 
 ## 5. Security review
