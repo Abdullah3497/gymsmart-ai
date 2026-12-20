@@ -259,7 +259,7 @@ export default function Settings() {
             />
             <Input
               id="cw-webhook-secret"
-              label={`Webhook signing secret${chatwoot.webhookSecretConfigured ? ' (leave blank to keep current)' : ''}`}
+              label={`Webhook secret (copy from Chatwoot webhook settings)${chatwoot.webhookSecretConfigured ? ' (leave blank to keep current)' : ''}`}
               type="password"
               autoComplete="new-password"
               value={chatwoot.webhookSecret}

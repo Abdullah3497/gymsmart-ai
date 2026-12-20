@@ -275,3 +275,69 @@ test('chart labels use the Pakistan calendar regardless of server timezone', asy
   const labels = dashboard.data.revenueChart.map((m) => m.month);
   assert.equal(new Set(labels).size, 6, 'six distinct months');
 });
+
+test('Chatwoot-generated 24-char webhook secrets are accepted and verified exactly as Chatwoot signs them', async () => {
+  const { createHmac } = await import('node:crypto');
+  const token = await registerOwner();
+  // Rails has_secure_token default: 24 base58 characters (what Chatwoot generates for webhooks).
+  const base58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const chatwootSecret = Array.from({ length: 24 }, (_, i) => base58[(i * 7 + 3) % base58.length]).join('');
+  const accountId = String(900000 + Math.floor(Math.random() * 99999));
+
+  const tooShort = await request('/settings/integrations/chatwoot', {
+    method: 'PATCH',
+    token,
+    body: {
+      baseUrl: 'http://localhost:3999',
+      accountId,
+      inboxId: '7',
+      apiToken: 'chatwoot-api-token-0123456789',
+      webhookSecret: chatwootSecret.slice(0, 23),
+    },
+  });
+  assert.equal(tooShort.response.status, 400);
+
+  const saved = await request('/settings/integrations/chatwoot', {
+    method: 'PATCH',
+    token,
+    body: {
+      baseUrl: 'http://localhost:3999',
+      accountId,
+      inboxId: '7',
+      apiToken: 'chatwoot-api-token-0123456789',
+      webhookSecret: chatwootSecret,
+    },
+  });
+  assert.equal(saved.response.status, 200);
+
+  // Mirror chatwoot/lib/webhooks/trigger.rb: body = payload.to_json; signature over "#{ts}.#{body}".
+  const body = JSON.stringify({
+    event: 'message_created',
+    id: 555,
+    account: { id: Number(accountId) },
+    inbox: { id: 7 },
+    message_type: 'incoming',
+    content: 'hello',
+    conversation: { id: 42, inbox_id: 7, contact_inbox: { contact_id: 99 } },
+  });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sign = (secret) => `sha256=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`;
+  const send = (signature) =>
+    fetch(`${baseUrl}/integrations/chatwoot/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Chatwoot-Timestamp': ts,
+        'X-Chatwoot-Signature': signature,
+        'X-Chatwoot-Delivery': randomUUID(),
+      },
+      body,
+    });
+
+  const accepted = await send(sign(chatwootSecret));
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), { ok: true, ignored: true }, 'verified; unmapped contact is ignored');
+
+  const forged = await send(sign(`${chatwootSecret}x`));
+  assert.equal(forged.status, 401);
+});

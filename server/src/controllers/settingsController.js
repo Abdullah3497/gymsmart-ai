@@ -61,7 +61,7 @@ export const updateChatwootIntegration = asyncHandler(async (req, res) => {
     (apiToken !== undefined &&
       (typeof apiToken !== 'string' || apiToken.length < 16 || apiToken.length > 4096)) ||
     (webhookSecret !== undefined &&
-      (typeof webhookSecret !== 'string' || webhookSecret.length < 32 || webhookSecret.length > 4096))
+      (typeof webhookSecret !== 'string' || webhookSecret.length < 24 || webhookSecret.length > 4096))
   ) {
     throw new AppError('Chatwoot credentials are invalid', 400);
   }

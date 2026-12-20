@@ -1,34 +1,129 @@
 # Chatwoot integration
 
-GymSmart uses Chatwoot for contact and conversation visibility. Each gym must have a dedicated Chatwoot account and inbox. Credentials are encrypted in MongoDB using a server-only encryption key; GymSmart staff interact with synchronized messages through permission-checked GymSmart APIs.
+GymSmart mirrors member WhatsApp conversations into Chatwoot so staff can see the full history in one place.
+Each gym connects its **own** Chatwoot account. Credentials are encrypted at rest (AES-256-GCM) and are never
+returned to the browser after saving.
 
-## Local Chatwoot setup
+## What the integration does
 
-1. Install Docker Desktop and follow Chatwoot's current [self-hosted installation guide](https://www.chatwoot.com/docs/self-hosted/deployment/docker).
-2. Start Chatwoot using the Docker Compose instructions from that guide, then create an account and an inbox.
-3. Create a separate Chatwoot account and WhatsApp inbox for each gym. Do not assign one account to multiple gyms.
-4. Create an account API token for a dedicated Chatwoot integration user with only the access needed to manage contacts and conversations.
-5. Set `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY` in the GymSmart server environment to a privately generated 32-byte (64-character hex) key before saving any gym credentials. Losing this key makes the stored credentials undecryptable; changing it requires re-encrypting the stored values.
-6. As the gym owner, open GymSmart **Settings → Chatwoot connection** and enter the Chatwoot URL, account ID, inbox ID, API token, and webhook signing secret. GymSmart never returns the token or webhook secret after saving. The account ID is unique across GymSmart gyms.
-7. Add a Chatwoot webhook subscribed to `message_created`, targeting `https://<your-gymsmart-host>/api/integrations/chatwoot/webhook`. Configure it to send the timestamp, delivery ID, and HMAC-SHA256 signature headers expected by GymSmart, using the same per-gym webhook secret.
+| Flow | Direction | How |
+| --- | --- | --- |
+| Member contact sync | GymSmart → Chatwoot | `POST /api/integrations/chatwoot/members/:memberId/sync` (owner, or staff with `members` permission). Creates or updates one Chatwoot contact per member, identified as `gymsmart:<gymId>:<memberId>`. Safe to retry: no duplicates. |
+| Approved renewal messages | GymSmart → Chatwoot | When a renewal message is `sent`/`delivered` by WAHA, a durable job adds it to the member's conversation as a **private note**. It is a record only, so nothing is sent to the customer twice. |
+| Inbound WhatsApp messages | WAHA → GymSmart → Chatwoot | Messages received on the gym's WAHA session are matched to a member (within that gym only) and posted to Chatwoot as `incoming` messages. |
+| Chatwoot message events | Chatwoot → GymSmart | Signed `message_created` webhooks are stored as conversation history and shown on the member profile. |
 
-For local development, local HTTP is allowed only when `NODE_ENV` is not `production`; production requires HTTPS. The old global `CHATWOOT_BASE_URL`, `CHATWOOT_API_TOKEN`, `CHATWOOT_ACCOUNT_ID`, `CHATWOOT_INBOX_ID`, and `CHATWOOT_WEBHOOK_SECRET` variables are retained for migration reference but are no longer used for API calls. Do not put credentials in `client/.env`, browser requests, or n8n credentials.
+**Important limitation:** replies typed by an agent inside Chatwoot are **not** delivered to the member's WhatsApp.
+GymSmart only sends WhatsApp messages through its owner-approved renewal workflow (WAHA). Use Chatwoot for visibility
+and history, and send outbound messages from GymSmart.
 
-## GymSmart behavior
+## Requirements
 
-- An owner or staff member with the existing `members` permission can call `POST /api/integrations/chatwoot/members/:memberId/sync` to create or update a contact.
-- The Chatwoot contact identifier is generated from the GymSmart gym and member IDs. A tenant-scoped MongoDB mapping and a Chatwoot identifier search prevent duplicate contact creation after retries.
-- When a renewal outbox message reaches `sent` or `delivered`, GymSmart creates a durable Chatwoot sync job. The worker retries transient timeouts, network failures, HTTP 408/429, and server errors with bounded backoff. Permanent errors are retained for review; a user with `renewals` permission can retry within the configured attempt limit.
-- Renewal contents are added to Chatwoot as **private notes** with a stable source ID. This is only a conversation record; it does not send a second customer-facing message. WAHA remains the WhatsApp sender.
-- Signed `message_created` webhooks are checked against the exact raw request body using `sha256=` plus HMAC-SHA256 of `timestamp.rawBody`. GymSmart resolves the signing secret from the dedicated account mapping, validates the timestamp, signature, delivery ID, account, and inbox, and records receipts per gym. Replayed deliveries are acknowledged without duplicate message storage.
-- An incoming event is associated only through a previously synchronized local Chatwoot contact mapping. Gym/member IDs or custom attributes supplied in a webhook are never used to select the tenant. Unmapped contacts are acknowledged but ignored.
-- Incoming WhatsApp text messages arrive first through the gym's unique WAHA session, are matched to a member only inside that gym, and are then retried from a durable queue into the dedicated Chatwoot inbox as `incoming` messages. Chatwoot messages do not trigger a WAHA send.
-- `GET /api/integrations/chatwoot/members/:memberId/messages` returns only messages for the authenticated user's gym and requires the existing `members` permission.
+- A Chatwoot instance (Chatwoot Cloud or self-hosted) recent enough to **sign webhooks**. It must send
+  `X-Chatwoot-Signature` and `X-Chatwoot-Timestamp` headers. Older versions that send unsigned webhooks are rejected with `401`.
+- The GymSmart API must be reachable from Chatwoot over HTTPS in production (for example
+  `https://api.your-domain.com/api/integrations/chatwoot/webhook`).
+- One dedicated Chatwoot **account** per gym. An account can be linked to only one GymSmart gym.
 
-The API token, contact phone numbers, and message content are not written to application logs. Phone numbers are sent to Chatwoot only as contact data when they normalize to a valid Pakistani WhatsApp number.
+## Step 1: Server encryption key (once per deployment)
 
-## Manual setup and limitations
+Generate a 32-byte key and set it in the **server** environment only (never in `client/.env`):
 
-The integration does not create Chatwoot accounts, WhatsApp inboxes, or WAHA sessions automatically. Provision one of each per gym and configure Chatwoot's webhook and WAHA's `message` webhook using [WAHA.md](./WAHA.md). The GymSmart application stores message content for conversation history and durable delivery; protect the database and backups accordingly.
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
 
-All automated tests use mocked providers. A live Chatwoot/WAHA instance, real inbound WhatsApp message, delivery acknowledgements, and owner-approved outbound test using a separate number still require manual verification.
+```env
+CHATWOOT_CREDENTIAL_ENCRYPTION_KEY=<64 hex characters>
+```
+
+Back this key up securely. If it is lost or changed, the stored Chatwoot credentials can no longer be decrypted, and each
+gym owner must re-enter their API token and webhook secret.
+
+## Step 2: Collect the four values in Chatwoot
+
+| GymSmart field | Where to find it in Chatwoot |
+| --- | --- |
+| **Chatwoot URL** | The base URL you sign in at, for example `https://app.chatwoot.com` or `https://chat.your-domain.com`. Origin only: no path, query or credentials. |
+| **Account ID** | The number in the dashboard URL: `/app/accounts/<ACCOUNT_ID>/...` |
+| **Inbox ID** | Create an inbox of type **API** (Settings → Inboxes → Add Inbox → API). Leave its webhook URL empty. The ID is the number in the inbox settings URL: `/settings/inboxes/<INBOX_ID>`. An API inbox is required because GymSmart posts inbound WhatsApp messages as `incoming` messages, which Chatwoot only allows on API inboxes. |
+| **API token** | Profile → Profile Settings → **Access Token**. Use a dedicated agent or administrator user for the integration so the token can be rotated independently. |
+
+## Step 3: Create the Chatwoot webhook
+
+1. In Chatwoot: **Settings → Integrations → Webhooks → Add new webhook**.
+2. URL: `https://<your-gymsmart-api-host>/api/integrations/chatwoot/webhook`
+3. Subscribe to **Message created** only.
+4. Save, then open the webhook again and **copy its secret**. Chatwoot generates this secret (usually 24 characters).
+   You cannot choose it. GymSmart accepts secrets of 24 to 4096 characters.
+
+Chatwoot then signs every delivery as `X-Chatwoot-Signature: sha256=HMAC_SHA256(secret, "<timestamp>.<raw body>")`,
+with `X-Chatwoot-Timestamp` and `X-Chatwoot-Delivery`. GymSmart verifies all of the following:
+
+- The signature, compared in constant time against the exact raw request body.
+- The timestamp, within ±300 s (`CHATWOOT_WEBHOOK_MAX_SKEW_SECONDS`).
+- That the account and inbox IDs match the gym that owns the secret.
+- The delivery ID: duplicate deliveries are acknowledged without being stored twice.
+- The tenant: an event is linked to a member only through a contact GymSmart itself synchronized.
+  Gym or member IDs supplied inside the webhook are never trusted.
+
+## Step 4: Save the connection in GymSmart
+
+Sign in as the gym **owner** → **Settings → Chatwoot connection**, then enter the URL, account ID, inbox ID, API token and
+webhook secret. After saving, only `configured: true` flags are returned. The token and secret are never shown again.
+Leave the token or secret blank on later edits to keep the stored value.
+
+## Step 5: Verify
+
+1. Open a member with a valid Pakistani mobile number → **Sync contact to Chatwoot**. A contact appears in Chatwoot.
+2. Approve a renewal message and let it send via WAHA (see [WAHA.md](./WAHA.md)). A private note appears in that
+   member's Chatwoot conversation within about 15 seconds.
+3. From the dedicated **test** phone, send a WhatsApp message to the gym's WAHA number. It appears in Chatwoot as an
+   incoming message and in the member's conversation history in GymSmart.
+
+## Reliability
+
+- Outbound and inbound sync run through durable MongoDB jobs processed every 15 seconds.
+- Timeouts, network errors, HTTP 408/429 and 5xx responses are retried with exponential backoff
+  (`CHATWOOT_RETRY_BASE_DELAY_MS`, capped at `CHATWOOT_RETRY_MAX_DELAY_MS`, at most `CHATWOOT_MAX_ATTEMPTS`).
+- Permanent errors (for example 401 for a bad token, or 404 for a wrong inbox) are kept for review. A user with `renewals`
+  permission can retry via `POST /api/integrations/chatwoot/outbox/:outboxId/retry`.
+- API tokens, phone numbers and message bodies are never written to logs.
+
+## Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY` | *(required)* | 64 hex characters; encrypts per-gym credentials |
+| `CHATWOOT_HTTP_TIMEOUT_MS` | 8000 | Per-request timeout to the Chatwoot API |
+| `CHATWOOT_MAX_ATTEMPTS` | 5 | Automatic retry limit per job |
+| `CHATWOOT_RETRY_BASE_DELAY_MS` | 30000 | First retry delay (doubles each attempt) |
+| `CHATWOOT_RETRY_MAX_DELAY_MS` | 3600000 | Maximum retry delay |
+| `CHATWOOT_WEBHOOK_MAX_SKEW_SECONDS` | 300 | Allowed webhook timestamp drift |
+
+The older shared variables (`CHATWOOT_BASE_URL`, `CHATWOOT_API_TOKEN`, `CHATWOOT_ACCOUNT_ID`, `CHATWOOT_INBOX_ID`,
+`CHATWOOT_WEBHOOK_SECRET`) are no longer used.
+
+Local development: plain `http://localhost` Chatwoot URLs are allowed only when `NODE_ENV` is not `production`. If
+Chatwoot runs in Docker and GymSmart runs on the host, set the webhook URL to
+`http://host.docker.internal:5000/api/integrations/chatwoot/webhook`.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Saving settings returns "Chatwoot credential encryption key is not configured" | `CHATWOOT_CREDENTIAL_ENCRYPTION_KEY` missing or not 64 hex characters; restart the server after setting it |
+| Webhook deliveries get `401 Invalid Chatwoot webhook authentication headers` | Chatwoot version does not sign webhooks, or the webhook has no secret |
+| `401 Invalid Chatwoot webhook signature` | Secret in GymSmart does not match the webhook's secret. Copy it again; if you reset the secret in Chatwoot, re-enter it |
+| `401 Chatwoot webhook timestamp expired` | Server clocks differ by more than 5 minutes; enable NTP |
+| `400 Invalid Chatwoot message event` | Webhook is for a different inbox than the one configured in GymSmart |
+| Contact sync fails with `chatwoot_http_401` | API token invalid or revoked |
+| Incoming messages never appear | Inbox is not an **API** inbox, member phone does not match the WhatsApp number, or the WAHA webhook is not configured |
+
+## Verification status
+
+- Automated (mocked Chatwoot API): contact create/update idempotency, credential encryption and owner-only access, private
+  notes, retries and backoff, webhook signature, timestamp and duplicate protection, and tenant isolation.
+- The webhook signature format was checked against Chatwoot's source (`lib/webhooks/trigger.rb`, `WebhookSecretable`).
+  A test signs a payload exactly as Chatwoot does, using a 24-character generated secret.
+- **Not yet verified against a live Chatwoot instance.** This needs real account credentials.
