@@ -369,3 +369,47 @@ test('deleting a member also removes their pending portal renewal requests', asy
   const dashboard = await request('/renewals', { token });
   assert.equal(dashboard.data.counts.pendingRequests, 0);
 });
+
+test('each member of a gym must have a unique phone number in any format; other gyms may reuse it', async () => {
+  const token = await registerOwner();
+  const me = await request('/auth/me', { token });
+  const first = await request('/members', {
+    method: 'POST',
+    token,
+    body: { fullName: 'First Holder', phone: '0342-1234567', portalPassword: 'Member@12345' },
+  });
+  assert.equal(first.response.status, 201);
+
+  // Same number written differently is still the same number.
+  for (const phone of ['03421234567', '+92 342 1234567', '923421234567', '0092-342-1234567']) {
+    const duplicate = await request('/members', { method: 'POST', token, body: { fullName: 'Duplicate', phone } });
+    assert.equal(duplicate.response.status, 409, phone);
+    assert.match(duplicate.data.message, new RegExp(first.data.memberCode));
+  }
+
+  // A failed duplicate does not consume a member code.
+  const second = await request('/members', { method: 'POST', token, body: { fullName: 'Second', phone: '0342-7654321' } });
+  assert.equal(second.response.status, 201);
+  assert.equal(Number(second.data.memberCode.replace(/\D/g, '')), Number(first.data.memberCode.replace(/\D/g, '')) + 1);
+
+  // Staff edits: cannot take another member's number; keeping or reformatting one's own is fine.
+  const taken = await request(`/members/${second.data._id}`, { method: 'PATCH', token, body: { phone: '+923421234567' } });
+  assert.equal(taken.response.status, 409);
+  const own = await request(`/members/${first.data._id}`, { method: 'PATCH', token, body: { phone: '+92 342 1234567', fullName: 'First Holder' } });
+  assert.equal(own.response.status, 200);
+
+  // Member portal: same rule, without revealing which member holds the number.
+  const login = await request('/portal/login', {
+    method: 'POST',
+    body: { gymSlug: me.data.gym.slug, identifier: first.data.memberCode, password: 'Member@12345' },
+  });
+  assert.equal(login.response.status, 200);
+  const portalTaken = await request('/portal/profile', { method: 'PATCH', token: login.data.token, body: { phone: '0342-7654321' } });
+  assert.equal(portalTaken.response.status, 409);
+  assert.doesNotMatch(portalTaken.data.message, /GS-|\d{4}/);
+
+  // Another gym can register the same number.
+  const otherToken = await registerOwner();
+  const otherGym = await request('/members', { method: 'POST', token: otherToken, body: { fullName: 'Elsewhere', phone: '0342-1234567' } });
+  assert.equal(otherGym.response.status, 201);
+});

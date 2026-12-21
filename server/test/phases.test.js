@@ -391,7 +391,7 @@ test('Phase 3: WAHA message.ack delivery status, archived member exclusion, and 
   const otherGym = await registerOwner('Other Comm Gym');
   const plan = await createPlan(gym.token);
   const member = await createMember(gym.token, { planId: plan._id });
-  const archivedMember = await createMember(gym.token, { fullName: 'Archived Person', planId: plan._id });
+  const archivedMember = await createMember(gym.token, { fullName: 'Archived Person', phone: '0301-9876544', planId: plan._id });
 
   const draft = await FollowUp.create({
     gym: gym.gym._id,

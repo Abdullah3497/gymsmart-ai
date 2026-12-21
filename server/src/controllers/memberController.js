@@ -18,6 +18,7 @@ import {
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex, parsePagination } from '../middleware/validate.js';
+import { assertPhoneAvailable } from '../utils/memberPhone.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { logActivity } from '../services/activity.js';
 import { buildMembershipBalances, validateInitialPayment } from '../services/paymentLedger.js';
@@ -146,6 +147,7 @@ export const createMember = asyncHandler(async (req, res) => {
     allowedMethods
   );
 
+  await assertPhoneAvailable(req.gymId, phone);
   const memberCode = await nextMemberCode(gym);
 
   const member = await Member.create({
@@ -189,7 +191,10 @@ export const updateMember = asyncHandler(async (req, res) => {
 
   const { fullName, phone, email, joiningDate, photoUrl } = req.body;
   if (fullName !== undefined) member.fullName = fullName;
-  if (phone !== undefined) member.phone = phone;
+  if (phone !== undefined && phone !== member.phone) {
+    await assertPhoneAvailable(req.gymId, phone, { excludeMemberId: member._id });
+    member.phone = phone;
+  }
   if (email !== undefined) member.email = email;
   if (joiningDate !== undefined) member.joiningDate = startOfGymDay(joiningDate);
   if (photoUrl !== undefined) member.photoUrl = photoUrl;

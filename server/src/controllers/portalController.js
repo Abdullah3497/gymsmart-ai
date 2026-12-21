@@ -13,6 +13,7 @@ import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sanitizeMember, signMemberToken } from '../middleware/auth.js';
 import { escapeRegex } from '../middleware/validate.js';
+import { assertPhoneAvailable } from '../utils/memberPhone.js';
 import { syncExpiredMemberships } from '../services/membershipService.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { startOfGymDay } from '../utils/dates.js';
@@ -189,6 +190,9 @@ export const portalUpdateProfile = asyncHandler(async (req, res) => {
   if (phone !== undefined) {
     const cleanPhone = String(phone).trim();
     if (!cleanPhone || cleanPhone.length > 40) throw new AppError('Valid phone number is required', 400);
+    if (cleanPhone !== member.phone) {
+      await assertPhoneAvailable(req.gymId, cleanPhone, { excludeMemberId: member._id, revealCode: false });
+    }
     member.phone = cleanPhone;
   }
   if (email !== undefined) {
