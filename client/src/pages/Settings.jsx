@@ -275,6 +275,41 @@ export default function Settings() {
 
       {user.role === 'owner' && (
         <Card className="p-6">
+          <h2 className="font-semibold">WhatsApp replies</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Replies your staff type in a member's Chatwoot conversation are sent to that member on WhatsApp.
+            Private notes stay internal. If a reply cannot be delivered, a private note appears in the conversation.
+          </p>
+          <label className="mt-4 flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={Boolean(gym?.whatsappAutoReply)}
+              onChange={async (e) => {
+                try {
+                  const { data } = await api.patch('/settings/gym', { whatsappAutoReply: e.target.checked });
+                  setGym(data);
+                  toast.success(data.whatsappAutoReply ? 'AI auto-reply turned on' : 'AI auto-reply turned off');
+                } catch (error) {
+                  toast.error(error.response?.data?.message || 'Could not update AI auto-reply');
+                }
+              }}
+            />
+            <span>
+              <span className="font-medium">AI auto-reply</span>
+              <span className="block text-slate-500">
+                Gemini answers member WhatsApp messages using your gym details, plans and that member's own
+                membership, and hands anything else (payments, complaints, refunds) to staff with a private note.
+                It stays quiet for 12 hours after a staff reply, ignores messages older than 10 minutes, and sends at
+                most 5 replies per member per hour.
+              </span>
+            </span>
+          </label>
+        </Card>
+      )}
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
           <h2 className="font-semibold">Notification preferences</h2>
           <div className="mt-3 space-y-2 text-sm">
             {['expiryAlerts', 'paymentAlerts', 'attendanceDigest'].map((k) => (

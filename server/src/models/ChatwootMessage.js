@@ -15,6 +15,11 @@ const chatwootMessageSchema = new mongoose.Schema(
     syncStatus: { type: String, enum: ['pending', 'synced', 'failed'], default: 'synced' },
     lastError: { type: String, default: '' },
     sentAt: { type: Date, default: Date.now },
+    // Staff replies typed in Chatwoot and AI auto-replies that GymSmart sends to the member's WhatsApp.
+    whatsappStatus: { type: String, enum: ['', 'sending', 'sent', 'failed', 'skipped'], default: '' },
+    aiGenerated: { type: Boolean, default: false },
+    // For incoming member messages: whether the AI auto-reply has handled this message.
+    autoReplyStatus: { type: String, enum: ['', 'claimed', 'sent', 'skipped', 'failed'], default: '' },
   },
   { timestamps: true }
 );

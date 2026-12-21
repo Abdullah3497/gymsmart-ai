@@ -198,6 +198,22 @@ async function postWahaText({ config, chatId, text, fetchImpl }) {
   }
 }
 
+/**
+ * Send a free-text WhatsApp message from the gym's WAHA session (staff replies typed in Chatwoot,
+ * AI auto-replies). Returns WAHA's message ID ('' if WAHA did not return one). Throws on failure
+ * with a code such as waha_http_401, waha_timeout_unknown or waha_network_error_unknown; callers
+ * must not retry automatically, because a timeout may still have delivered the message.
+ */
+export async function sendWahaText({ gymId, phone, text, fetchImpl = fetch }) {
+  const chatId = normalizePakistaniWhatsAppNumber(phone);
+  if (!chatId) throw new AppError('Member does not have a valid WhatsApp phone number', 400);
+  if (typeof text !== 'string' || !text.trim() || text.length > 4000) {
+    throw new AppError('WhatsApp message text is empty or too long', 400);
+  }
+  const config = getWahaConfig(wahaSessionForGym(gymId));
+  return postWahaText({ config, chatId, text, fetchImpl });
+}
+
 function responseFor(outbound, { duplicate = false, retryable = false, errorCode = '' } = {}) {
   return {
     ok: outbound.status !== 'failed',

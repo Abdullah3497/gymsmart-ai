@@ -13,9 +13,16 @@ returned to the browser after saving.
 | Inbound WhatsApp messages | WAHA → GymSmart → Chatwoot | Messages received on the gym's WAHA session are matched to a member (within that gym only) and posted to Chatwoot as `incoming` messages. |
 | Chatwoot message events | Chatwoot → GymSmart | Signed `message_created` webhooks are stored as conversation history and shown on the member profile. |
 
-**Important limitation:** replies typed by an agent inside Chatwoot are **not** delivered to the member's WhatsApp.
-GymSmart only sends WhatsApp messages through its owner-approved renewal workflow (WAHA). Use Chatwoot for visibility
-and history, and send outbound messages from GymSmart.
+**Replies to WhatsApp:** when staff post a normal (non-private) reply in a member's conversation, GymSmart sends it to the member on WhatsApp through WAHA, exactly once even if Chatwoot repeats the webhook. Private notes stay internal. Bot messages and GymSmart's own posts (tagged `source_id` `gymsmart-…` / `content_attributes.gymsmart_ai`) are never re-sent. A failed send is not retried automatically, because a timeout may still have delivered it; instead GymSmart adds a private note saying the member did not receive the reply.
+
+**AI auto-reply (optional, off by default):** an owner can enable it under Settings → WhatsApp replies. When a member's WhatsApp message reaches Chatwoot, Gemini drafts a short reply. It sees only the gym's public details, active plans, that member's own membership, and the recent conversation. GymSmart sends the reply to WhatsApp and posts it in the conversation. Payments, refunds, freezes, complaints, injuries, and anything it cannot answer are handed to staff with a private note. It stays quiet:
+- for 12 hours after a staff reply
+- for messages older than 10 minutes (for example, ones replayed after an outage)
+- after 5 AI replies to the same member in an hour
+- for archived members
+- when Gemini is unavailable
+
+The Chatwoot webhook must include the **Message created** event for both features.
 
 ## Requirements
 

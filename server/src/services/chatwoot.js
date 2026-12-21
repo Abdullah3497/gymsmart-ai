@@ -9,10 +9,14 @@ import {
   FollowUp,
   Gym,
   Member,
+  MembershipPlan,
   OutboundMessage,
 } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { decryptIntegrationSecret } from '../utils/integrationSecrets.js';
+import { isGeminiConfigured } from './gemini.js';
+import { sendWahaText } from './waha.js';
+import { AUTO_REPLY_LIMITS, draftAutoReply } from './whatsappAutoReply.js';
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MAX_ATTEMPTS = 5;
@@ -903,7 +907,7 @@ export async function processChatwootWebhook(req) {
       throw new AppError('Chatwoot message tenant mapping conflict', 409);
     }
 
-    await ChatwootMessage.findOneAndUpdate(
+    const storedMessage = await ChatwootMessage.findOneAndUpdate(
       { accountId: verified.accountId, externalId },
       {
         $setOnInsert: {
@@ -935,11 +939,271 @@ export async function processChatwootWebhook(req) {
       messageId,
       direction,
     });
+
+    // A staff member replied in Chatwoot: send that reply to the member's WhatsApp (exactly once).
+    if (
+      direction === 'outgoing' &&
+      message.private !== true &&
+      objectValue(message.sender || body.sender).type === 'user' &&
+      !isGymSmartAuthored(message, storedMessage) &&
+      message.content.trim()
+    ) {
+      const whatsapp = await deliverStaffReply({
+        gymId: mapping.gym,
+        member,
+        storedMessage,
+        conversationId,
+      });
+      return { ok: true, whatsapp };
+    }
     return { ok: true };
   } catch (error) {
     await ChatwootWebhookReceipt.deleteOne({ _id: receipt._id });
     throw error;
   }
+}
+
+// Messages GymSmart itself posted into Chatwoot (synced member messages, AI replies) are never
+// re-sent to WhatsApp when Chatwoot echoes them back through the webhook.
+function isGymSmartAuthored(message, storedMessage) {
+  const sourceId = typeof message.source_id === 'string' ? message.source_id : '';
+  return (
+    sourceId.startsWith('gymsmart-') ||
+    sourceId.startsWith('waha:') ||
+    objectValue(message.content_attributes).gymsmart_ai === true ||
+    storedMessage?.aiGenerated === true
+  );
+}
+
+function whatsappErrorCode(error) {
+  if (/^waha_[a-z0-9_]+$/.test(error?.message || '')) return error.message;
+  if (error instanceof AppError) return 'whatsapp_not_available';
+  return 'whatsapp_send_failed';
+}
+
+async function postPrivateNote(gymId, conversationId, content, fetchImpl = fetch) {
+  try {
+    const config = await getApiConfig(gymId);
+    if (!config) return;
+    await chatwootRequest(
+      config,
+      accountPath(config, `/conversations/${encodeURIComponent(conversationId)}/messages`),
+      { method: 'POST', body: { content, message_type: 'outgoing', private: true }, fetchImpl }
+    );
+  } catch (error) {
+    logEvent('error', 'chatwoot_private_note_failed', {
+      gymId: gymId.toString(),
+      conversationId: String(conversationId),
+      errorCode: chatwootErrorCode(error),
+    });
+  }
+}
+
+/**
+ * Send a staff reply typed in Chatwoot to the member's WhatsApp. Claimed atomically so a repeated
+ * webhook never sends twice; never retried automatically (a timeout may still have delivered it).
+ * On failure a private note tells staff the member did not receive it. Never throws.
+ */
+export async function deliverStaffReply({ gymId, member, storedMessage, conversationId, fetchImpl = fetch }) {
+  const claimed = await ChatwootMessage.findOneAndUpdate(
+    { _id: storedMessage._id, gym: gymId, whatsappStatus: { $in: ['', null] } },
+    { $set: { whatsappStatus: 'sending' } },
+    { returnDocument: 'after' }
+  );
+  if (!claimed) return 'duplicate';
+
+  if (member.membershipStatus === 'archived') {
+    await ChatwootMessage.updateOne(
+      { _id: claimed._id, gym: gymId },
+      { $set: { whatsappStatus: 'skipped', lastError: 'member_archived' } }
+    );
+    await postPrivateNote(gymId, conversationId, 'Not sent to WhatsApp: this member is archived in GymSmart.', fetchImpl);
+    return 'skipped';
+  }
+
+  try {
+    const providerMessageId = await sendWahaText({ gymId, phone: member.phone, text: claimed.content, fetchImpl });
+    await ChatwootMessage.updateOne(
+      { _id: claimed._id, gym: gymId },
+      {
+        $set: {
+          whatsappStatus: 'sent',
+          lastError: '',
+          ...(providerMessageId ? { providerMessageId } : {}),
+        },
+      }
+    );
+    logEvent('info', 'whatsapp_staff_reply_sent', {
+      gymId: gymId.toString(),
+      memberId: member._id.toString(),
+      conversationId: String(conversationId),
+    });
+    return 'sent';
+  } catch (error) {
+    const errorCode = whatsappErrorCode(error);
+    await ChatwootMessage.updateOne(
+      { _id: claimed._id, gym: gymId },
+      { $set: { whatsappStatus: 'failed', lastError: errorCode } }
+    );
+    logEvent('error', 'whatsapp_staff_reply_failed', {
+      gymId: gymId.toString(),
+      memberId: member._id.toString(),
+      errorCode,
+    });
+    await postPrivateNote(
+      gymId,
+      conversationId,
+      `Not delivered to WhatsApp (${errorCode}). The member did not receive this reply; please contact them another way.`,
+      fetchImpl
+    );
+    return 'failed';
+  }
+}
+
+async function markAutoReply(messageId, gymId, status, reason) {
+  await ChatwootMessage.updateOne(
+    { _id: messageId, gym: gymId, autoReplyStatus: { $in: ['', null, 'claimed'] } },
+    { $set: { autoReplyStatus: status } }
+  );
+  return reason || status;
+}
+
+/**
+ * AI auto-reply to a member's WhatsApp message that has just been synced to Chatwoot. Only runs when
+ * the gym owner enabled it, and stays quiet when staff are handling the conversation, the message
+ * is stale, or the member already got several AI replies this hour. Returns a short status string.
+ */
+export async function maybeAutoReply({ config, gymId, memberId, inbound, conversationId, fetchImpl = fetch, now = new Date() }) {
+  const gym = await Gym.findById(gymId).select(
+    'name phone whatsappNumber address city openingHours paymentMethods whatsappAutoReply'
+  );
+  if (!gym?.whatsappAutoReply || !isGeminiConfigured()) return 'disabled';
+  if (inbound.autoReplyStatus) return 'duplicate';
+
+  const member = await Member.findOne({ _id: memberId, gym: gymId }).populate('currentPlan', 'name');
+  if (!member || member.membershipStatus === 'archived') {
+    return markAutoReply(inbound._id, gymId, 'skipped', 'member_unavailable');
+  }
+  if (now.getTime() - new Date(inbound.sentAt).getTime() > AUTO_REPLY_LIMITS.staleMessageMs) {
+    return markAutoReply(inbound._id, gymId, 'skipped', 'stale');
+  }
+  const staffActive = await ChatwootMessage.exists({
+    gym: gymId,
+    member: member._id,
+    direction: 'outgoing',
+    private: false,
+    aiGenerated: { $ne: true },
+    sentAt: { $gte: new Date(now.getTime() - AUTO_REPLY_LIMITS.staffActiveMs) },
+  });
+  if (staffActive) return markAutoReply(inbound._id, gymId, 'skipped', 'staff_active');
+  const recentAiReplies = await ChatwootMessage.countDocuments({
+    gym: gymId,
+    member: member._id,
+    aiGenerated: true,
+    sentAt: { $gte: new Date(now.getTime() - 60 * 60 * 1000) },
+  });
+  if (recentAiReplies >= AUTO_REPLY_LIMITS.maxRepliesPerHour) {
+    return markAutoReply(inbound._id, gymId, 'skipped', 'rate_limited');
+  }
+
+  const claimed = await ChatwootMessage.findOneAndUpdate(
+    { _id: inbound._id, gym: gymId, autoReplyStatus: { $in: ['', null] } },
+    { $set: { autoReplyStatus: 'claimed' } },
+    { returnDocument: 'after' }
+  );
+  if (!claimed) return 'duplicate';
+
+  const [history, plans] = await Promise.all([
+    ChatwootMessage.find({ gym: gymId, member: member._id, private: false, _id: { $ne: claimed._id } })
+      .sort({ sentAt: -1 })
+      .limit(AUTO_REPLY_LIMITS.historyMessages)
+      .select('direction content')
+      .lean(),
+    MembershipPlan.find({ gym: gymId, isActive: true }).select('name pricePkr durationDays').limit(20).lean(),
+  ]);
+
+  let draft;
+  try {
+    draft = await draftAutoReply({ gym, plans, member, history: history.reverse(), message: claimed.content });
+  } catch (error) {
+    logEvent('error', 'whatsapp_auto_reply_ai_failed', {
+      gymId: gymId.toString(),
+      errorCode: error?.code || 'gemini_error',
+    });
+    return markAutoReply(claimed._id, gymId, 'failed', 'ai_unavailable');
+  }
+  if (!draft) return markAutoReply(claimed._id, gymId, 'skipped', 'no_reply');
+
+  let providerMessageId = '';
+  try {
+    providerMessageId = await sendWahaText({ gymId, phone: member.phone, text: draft.reply, fetchImpl });
+  } catch (error) {
+    const errorCode = whatsappErrorCode(error);
+    logEvent('error', 'whatsapp_auto_reply_send_failed', { gymId: gymId.toString(), errorCode });
+    await postPrivateNote(gymId, conversationId, `AI auto-reply could not be sent to WhatsApp (${errorCode}). Please reply to the member.`, fetchImpl);
+    return markAutoReply(claimed._id, gymId, 'failed', 'send_failed');
+  }
+
+  const externalId = `gymsmart-ai:${gymId}:${claimed.providerMessageId || claimed._id}`;
+  const reply = await ChatwootMessage.create({
+    gym: gymId,
+    member: member._id,
+    accountId: config.accountId,
+    conversationId: String(conversationId),
+    externalId,
+    providerMessageId,
+    direction: 'outgoing',
+    private: false,
+    content: draft.reply,
+    syncStatus: 'pending',
+    whatsappStatus: 'sent',
+    aiGenerated: true,
+    sentAt: new Date(),
+  });
+  try {
+    const created = responseObject(
+      await chatwootRequest(
+        config,
+        accountPath(config, `/conversations/${encodeURIComponent(conversationId)}/messages`),
+        {
+          method: 'POST',
+          body: {
+            content: draft.reply,
+            message_type: 'outgoing',
+            private: false,
+            source_id: externalId,
+            content_attributes: { gymsmart_ai: true },
+          },
+          fetchImpl,
+        }
+      )
+    );
+    const chatwootMessageId = numericId(created.id);
+    await ChatwootMessage.updateOne(
+      { _id: reply._id, gym: gymId },
+      { $set: { syncStatus: 'synced', ...(chatwootMessageId ? { chatwootMessageId } : {}) } }
+    );
+  } catch (error) {
+    // The member already has the reply on WhatsApp; only the Chatwoot copy is missing.
+    await ChatwootMessage.updateOne(
+      { _id: reply._id, gym: gymId },
+      { $set: { syncStatus: 'failed', lastError: chatwootErrorCode(error) } }
+    );
+  }
+  if (draft.handoff) {
+    await postPrivateNote(
+      gymId,
+      conversationId,
+      `AI auto-reply handed this conversation to staff${draft.reason ? `: ${draft.reason}` : ''}. Please reply to the member.`,
+      fetchImpl
+    );
+  }
+  logEvent('info', 'whatsapp_auto_reply_sent', {
+    gymId: gymId.toString(),
+    memberId: member._id.toString(),
+    handoff: draft.handoff,
+  });
+  return markAutoReply(claimed._id, gymId, 'sent', draft.handoff ? 'sent_handoff' : 'sent');
 }
 
 async function processOutboundJob(candidate, { config, fetchImpl, now }) {
@@ -1166,6 +1430,22 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
       providerMessageId: claimed.providerMessageId,
       attempt: claimed.attemptCount,
     });
+    try {
+      await maybeAutoReply({
+        config,
+        gymId: claimed.gym,
+        memberId: member._id,
+        inbound: updatedLocalMessage,
+        conversationId: conversation.conversationId,
+        fetchImpl,
+      });
+    } catch (error) {
+      // An auto-reply problem never fails the member's message sync.
+      logEvent('error', 'whatsapp_auto_reply_failed', {
+        gymId: claimed.gym.toString(),
+        errorCode: error?.code || 'auto_reply_error',
+      });
+    }
     return true;
   } catch (error) {
     const errorCode = chatwootErrorCode(error);

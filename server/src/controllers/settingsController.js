@@ -121,7 +121,12 @@ export const updateGym = asyncHandler(async (req, res) => {
     paymentMethods,
     subscriptionPlan,
     notificationPrefs,
+    whatsappAutoReply,
   } = req.body;
+  if (whatsappAutoReply !== undefined) {
+    if (typeof whatsappAutoReply !== 'boolean') throw new AppError('whatsappAutoReply must be true or false', 400);
+    gym.whatsappAutoReply = whatsappAutoReply;
+  }
   if (name !== undefined) gym.name = name;
   if (slug !== undefined) {
     const cleanSlug = slugify(slug);

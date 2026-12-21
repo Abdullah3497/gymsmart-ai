@@ -2864,3 +2864,250 @@ test('renewing a member records "renewed" as the outcome of their open renewal r
   assert.equal((await FollowUp.findById(declined._id)).outcome, 'declined', 'existing outcomes kept');
   assert.equal((await FollowUp.findById(otherMember._id)).outcome, 'pending', 'other members untouched');
 });
+
+test('staff replies typed in Chatwoot are sent to the member on WhatsApp exactly once; notes, bots and GymSmart echoes are not', async () => {
+  const chatwootCalls = [];
+  const chatwoot = await startWahaMock(async (req, res, rawBody) => {
+    const body = rawBody ? JSON.parse(rawBody) : null;
+    chatwootCalls.push({ method: req.method, path: req.url, body });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.method === 'GET') return res.end(JSON.stringify({ payload: [] }));
+    if (req.method === 'POST' && req.url.endsWith('/contacts')) {
+      return res.end(JSON.stringify({ payload: { id: 43, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-43' }] } }));
+    }
+    return res.end(JSON.stringify({ id: 990 }));
+  });
+  const sends = [];
+  const waha = await startWahaMock(async (req, res, rawBody) => {
+    const body = JSON.parse(rawBody);
+    sends.push(body);
+    if (body.text.includes('FAIL')) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      return res.end('{}');
+    }
+    res.writeHead(201, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ id: { _serialized: `true_923007778899@c.us_${sends.length}` } }));
+  });
+  const restoreChatwoot = setChatwootConfig();
+  const restoreWaha = setWahaConfig({ url: waha.url });
+  const previousBinding = process.env.WAHA_SESSION_GYM_ID;
+  delete process.env.WAHA_SESSION_GYM_ID;
+
+  try {
+    const owner = await registerOwner('Staff Reply Gym');
+    const secret = await configureChatwootGym(owner, chatwoot.url);
+    const member = await createMember(owner.token, { phone: '0300-7778899', fullName: 'Reply Member' });
+    const sync = await request(`/integrations/chatwoot/members/${member._id}/sync`, { method: 'POST', token: owner.token });
+    assert.equal(sync.response.status, 200);
+
+    let delivery = 0;
+    const post = (fields) => {
+      const event = {
+        event: 'message_created',
+        account: { id: 123 },
+        inbox: { id: 77 },
+        message_type: 1,
+        private: false,
+        sender: { id: 5, type: 'user', name: 'Front desk' },
+        created_at: Math.floor(Date.now() / 1000),
+        conversation: { id: 701, inbox_id: 77, contact_id: 43, status: 'open' },
+        ...fields,
+      };
+      delivery += 1;
+      return request('/integrations/chatwoot/webhook', {
+        method: 'POST',
+        body: event,
+        extraHeaders: signedChatwootHeaders(event, `staff-reply-${delivery}`, undefined, {}, secret),
+      });
+    };
+
+    const reply = await post({ id: 801, content: 'Yes, we are open until 10 PM today.' });
+    assert.equal(reply.response.status, 200, JSON.stringify(reply.data));
+    assert.equal(reply.data.whatsapp, 'sent');
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].chatId, '923007778899@c.us');
+    assert.equal(sends[0].session, `gymsmart-${owner.gym._id}`);
+    assert.equal(sends[0].text, 'Yes, we are open until 10 PM today.');
+    const stored = await ChatwootMessage.findOne({ gym: owner.gym._id, chatwootMessageId: '801' });
+    assert.equal(stored.whatsappStatus, 'sent');
+    assert.equal(stored.providerMessageId, 'true_923007778899@c.us_1');
+
+    // Chatwoot delivering the same message again (new delivery ID) never sends twice.
+    const again = await post({ id: 801, content: 'Yes, we are open until 10 PM today.' });
+    assert.equal(again.data.whatsapp, 'duplicate');
+
+    // Private notes, bot messages, incoming messages and GymSmart's own posts are never sent.
+    await post({ id: 802, private: true, content: 'Internal note for staff' });
+    await post({ id: 803, sender: { id: 9, type: 'agent_bot' }, content: 'Bot text' });
+    await post({ id: 804, message_type: 0, sender: { id: 43, type: 'contact' }, content: 'Member text' });
+    await post({
+      id: 805,
+      source_id: `gymsmart-ai:${owner.gym._id}:abc`,
+      content_attributes: { gymsmart_ai: true },
+      content: 'AI reply echoed back by Chatwoot',
+    });
+    assert.equal(sends.length, 1);
+
+    // A failed send is recorded, staff get a private note, and it is not retried automatically.
+    const failed = await post({ id: 806, content: 'Please FAIL this one' });
+    assert.equal(failed.data.whatsapp, 'failed');
+    assert.equal(sends.length, 2);
+    const note = chatwootCalls.find(
+      (c) => c.method === 'POST' && c.path.endsWith('/conversations/701/messages') && c.body?.private === true
+    );
+    assert.match(note.body.content, /Not delivered to WhatsApp \(waha_http_500\)/);
+    assert.equal((await ChatwootMessage.findOne({ gym: owner.gym._id, chatwootMessageId: '806' })).whatsappStatus, 'failed');
+  } finally {
+    if (previousBinding === undefined) delete process.env.WAHA_SESSION_GYM_ID;
+    else process.env.WAHA_SESSION_GYM_ID = previousBinding;
+    restoreWaha();
+    restoreChatwoot();
+    await waha.close();
+    await chatwoot.close();
+  }
+});
+
+test('AI auto-reply answers member WhatsApp messages when enabled, hands off to staff, and stays quiet when it should', async () => {
+  const { setGeminiModelFactory } = await import('../src/services/gemini.js');
+  const prompts = [];
+  let aiResponse = { reply: 'We open at 6 AM and close at 10 PM. See you soon!', handoff: false };
+  let aiFails = false;
+  setGeminiModelFactory(() => ({
+    generateContent: async (prompt) => {
+      prompts.push(String(prompt));
+      if (aiFails) throw Object.assign(new Error('quota exceeded'), { status: 429 });
+      return { response: { text: () => JSON.stringify(aiResponse) } };
+    },
+  }));
+  const chatwootCalls = [];
+  let nextMessageId = 900;
+  const chatwoot = await startWahaMock(async (req, res, rawBody) => {
+    const body = rawBody ? JSON.parse(rawBody) : null;
+    chatwootCalls.push({ method: req.method, path: req.url, body });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.method === 'GET') return res.end(JSON.stringify({ payload: [] }));
+    if (req.method === 'POST' && req.url.endsWith('/contacts')) {
+      return res.end(JSON.stringify({ payload: { id: 71, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-71' }] } }));
+    }
+    if (req.method === 'POST' && req.url.endsWith('/conversations')) return res.end(JSON.stringify({ id: 72, status: 'open' }));
+    if (req.method === 'POST' && req.url.endsWith('/conversations/72/messages')) {
+      nextMessageId += 1;
+      return res.end(JSON.stringify({ id: nextMessageId, source_id: body?.source_id }));
+    }
+    return res.end(JSON.stringify({ id: 71 }));
+  });
+  const sends = [];
+  const waha = await startWahaMock(async (req, res, rawBody) => {
+    sends.push(JSON.parse(rawBody));
+    res.writeHead(201, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: { _serialized: `true_923001234567@c.us_ai-${sends.length}` } }));
+  });
+  const restoreChatwoot = setChatwootConfig();
+  const restoreWaha = setWahaConfig({ url: waha.url });
+  const previousBinding = process.env.WAHA_SESSION_GYM_ID;
+  delete process.env.WAHA_SESSION_GYM_ID;
+
+  try {
+    const owner = await registerOwner('Auto Reply Gym');
+    await configureChatwootGym(owner, chatwoot.url);
+    await createPlan(owner.token, { name: 'Monthly Gold', pricePkr: 4500, durationDays: 30 });
+    const member = await createMember(owner.token, { phone: '0300 123 4567', fullName: 'Ali Raza' });
+    await createMember(owner.token, { phone: '0300 765 4321', fullName: 'Secret Othermember' });
+    const headers = { 'X-WAHA-Webhook-Secret': process.env.WAHA_WEBHOOK_SECRET };
+    let seq = 0;
+    const inbound = async (body, { ageSeconds = 0 } = {}) => {
+      seq += 1;
+      const id = `false_923001234567@c.us_auto-${seq}`;
+      const received = await request('/integrations/waha/webhook', {
+        method: 'POST',
+        extraHeaders: headers,
+        body: {
+          event: 'message',
+          session: `gymsmart-${owner.gym._id}`,
+          payload: { from: '923001234567@c.us', fromMe: false, id: { _serialized: id }, body, timestamp: Math.floor(Date.now() / 1000) - ageSeconds },
+        },
+      });
+      assert.equal(received.data.queued, true, JSON.stringify(received.data));
+      await processPendingChatwootSync();
+      return ChatwootMessage.findOne({ gym: owner.gym._id, providerMessageId: id, direction: 'incoming' });
+    };
+
+    // Off by default: nothing is sent.
+    const offByDefault = await inbound('Hello?');
+    assert.equal(offByDefault.syncStatus, 'synced');
+    assert.equal(sends.length, 0);
+
+    const enable = await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { whatsappAutoReply: true } });
+    assert.equal(enable.response.status, 200);
+    assert.equal(enable.data.whatsappAutoReply, true);
+
+    const answered = await inbound('What time do you open?');
+    assert.equal(answered.autoReplyStatus, 'sent');
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].chatId, '923001234567@c.us');
+    assert.equal(sends[0].text, aiResponse.reply);
+    const prompt = prompts.at(-1);
+    assert.match(prompt, /Monthly Gold: PKR 4500 for 30 days/);
+    assert.match(prompt, /First name: Ali/);
+    assert.match(prompt, /What time do you open\?/);
+    assert.doesNotMatch(prompt, /Secret|Othermember|0300 765 4321/, 'other members never reach the AI');
+    const posted = chatwootCalls.filter((c) => c.method === 'POST' && c.path.endsWith('/conversations/72/messages') && c.body?.message_type === 'outgoing' && !c.body.private);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].body.content_attributes.gymsmart_ai, true);
+    assert.match(posted[0].body.source_id, /^gymsmart-ai:/);
+    const aiRecord = await ChatwootMessage.findOne({ gym: owner.gym._id, aiGenerated: true });
+    assert.equal(aiRecord.whatsappStatus, 'sent');
+    assert.equal(aiRecord.syncStatus, 'synced');
+
+    // Handoff: the member still gets a holding reply and staff get a private note.
+    aiResponse = { reply: 'A staff member will reply to you shortly.', handoff: true, reason: 'member asked for a refund' };
+    const handoff = await inbound('I want a refund');
+    assert.equal(handoff.autoReplyStatus, 'sent');
+    assert.equal(sends.length, 2);
+    const handoffNote = chatwootCalls.find((c) => c.body?.private === true && /handed this conversation to staff/.test(c.body.content));
+    assert.match(handoffNote.body.content, /member asked for a refund/);
+
+    // Stale messages (e.g. replayed after an outage) are never answered.
+    const stale = await inbound('Are you open?', { ageSeconds: 3600 });
+    assert.equal(stale.autoReplyStatus, 'skipped');
+    assert.equal(sends.length, 2);
+
+    // A Gemini failure sends nothing and never breaks the member's message sync.
+    aiFails = true;
+    const aiDown = await inbound('Is the pool open?');
+    assert.equal(aiDown.syncStatus, 'synced');
+    assert.equal(aiDown.autoReplyStatus, 'failed');
+    assert.equal(sends.length, 2);
+    aiFails = false;
+
+    // While staff are handling the conversation, the AI stays quiet.
+    await ChatwootMessage.create({
+      gym: owner.gym._id,
+      member: member._id,
+      accountId: '123',
+      conversationId: '72',
+      externalId: 'chatwoot:staff-1',
+      direction: 'outgoing',
+      private: false,
+      content: 'Hi Ali, this is the front desk.',
+      sentAt: new Date(),
+    });
+    const staffActive = await inbound('Thanks!');
+    assert.equal(staffActive.autoReplyStatus, 'skipped');
+    assert.equal(sends.length, 2);
+
+    // Turning it off stops replies.
+    await ChatwootMessage.deleteOne({ externalId: 'chatwoot:staff-1' });
+    await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { whatsappAutoReply: false } });
+    await inbound('One more question');
+    assert.equal(sends.length, 2);
+  } finally {
+    setGeminiModelFactory(null);
+    if (previousBinding === undefined) delete process.env.WAHA_SESSION_GYM_ID;
+    else process.env.WAHA_SESSION_GYM_ID = previousBinding;
+    restoreWaha();
+    restoreChatwoot();
+    await waha.close();
+    await chatwoot.close();
+  }
+});

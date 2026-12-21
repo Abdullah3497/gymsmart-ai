@@ -1,0 +1,87 @@
+import { generateJson } from './gemini.js';
+
+export const AUTO_REPLY_LIMITS = {
+  maxReplyChars: 700,
+  staleMessageMs: 10 * 60 * 1000, // never answer messages older than this (e.g. after an outage)
+  staffActiveMs: 12 * 60 * 60 * 1000, // stay quiet while staff are handling the conversation
+  maxRepliesPerHour: 5,
+  historyMessages: 8,
+};
+
+function pktDate(value) {
+  if (!value) return 'unknown';
+  return new Date(value).toLocaleDateString('en-PK', {
+    timeZone: 'Asia/Karachi',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function clean(value, max = 300) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * Build the prompt. Only the gym's public details, its active plans, this member's own membership
+ * and this member's recent conversation are included: never other members or gym finances.
+ */
+export function buildAutoReplyPrompt({ gym, plans, member, history, message }) {
+  const planLines = plans.length
+    ? plans.map((p) => `- ${clean(p.name, 80)}: PKR ${p.pricePkr} for ${p.durationDays} days`).join('\n')
+    : '- (no plans listed)';
+  const historyLines = history.length
+    ? history
+        .map((m) => `${m.direction === 'incoming' ? 'Member' : 'Gym'}: ${clean(m.content, 400)}`)
+        .join('\n')
+    : '(no earlier messages)';
+  const firstName = clean(member.fullName, 60).split(' ')[0] || 'there';
+
+  return `You are the WhatsApp assistant for the gym "${clean(gym.name, 100)}" in Pakistan.
+Reply to the member's latest message on behalf of the gym.
+
+Gym details (public):
+- Opening hours: ${clean(gym.openingHours) || 'not provided'}
+- Address: ${clean([gym.address, gym.city].filter(Boolean).join(', ')) || 'not provided'}
+- Phone/WhatsApp: ${clean(gym.whatsappNumber || gym.phone) || 'not provided'}
+- Payment methods: ${(gym.paymentMethods || []).join(', ') || 'not provided'}
+Membership plans:
+${planLines}
+
+This member (only discuss their own details):
+- First name: ${firstName}
+- Membership status: ${member.membershipStatus || 'unknown'}
+- Current plan: ${clean(member.currentPlan?.name, 80) || 'none'}
+- Membership expires: ${pktDate(member.membershipExpiryDate)}
+- Payment status: ${member.paymentStatus || 'unknown'}
+
+Recent conversation (oldest first):
+${historyLines}
+
+Member's latest message:
+"""${clean(message, 2000)}"""
+
+Rules:
+- Reply in the same language and script the member used (English, Urdu, or Roman Urdu).
+- Be brief and friendly: at most 3 short sentences, plain text, no markdown.
+- Use only the facts above. Never invent prices, dates, offers, discounts or policies.
+- Never mention other members, staff personal details, or the gym's revenue.
+- Set "handoff" to true, and tell the member a staff member will reply soon, when: the member wants to pay,
+  freeze, cancel, get a refund or a discount; makes a complaint or reports an injury; asks something the facts
+  above do not answer; or asks to talk to a person.
+- Do not claim that you processed a payment, renewal or any change.
+
+Return JSON: {"reply": "<message to send>", "handoff": true|false, "reason": "<short reason when handoff>"}`;
+}
+
+/** Ask Gemini for a reply; returns { reply, handoff, reason } or null when there is nothing safe to send. */
+export async function draftAutoReply(context, { generate = generateJson } = {}) {
+  const result = await generate(buildAutoReplyPrompt(context));
+  const reply = typeof result?.reply === 'string' ? result.reply.trim() : '';
+  if (!reply) return null;
+  return {
+    reply: reply.slice(0, AUTO_REPLY_LIMITS.maxReplyChars),
+    handoff: result.handoff === true,
+    reason: typeof result.reason === 'string' ? clean(result.reason, 200) : '',
+  };
+}
