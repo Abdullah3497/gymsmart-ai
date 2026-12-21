@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import api from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -26,6 +26,9 @@ export default function Assistant() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [configured, setConfigured] = useState(true);
+  // Chats being deleted: the button is disabled so slow responses are not sent twice.
+  const [deleting, setDeleting] = useState(() => new Set());
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     api.get('/ai/tools').then((r) => setConfigured(r.data.geminiConfigured));
@@ -53,7 +56,9 @@ export default function Assistant() {
   }
 
   async function deleteConversation(conversation) {
+    if (deleting.has(conversation._id)) return;
     if (!window.confirm(`Delete the chat "${conversation.title}"? This cannot be undone.`)) return;
+    setDeleting((set) => new Set(set).add(conversation._id));
     try {
       await api.delete(`/ai/conversations/${conversation._id}`);
       setConversations((list) => list.filter((c) => c._id !== conversation._id));
@@ -61,11 +66,19 @@ export default function Assistant() {
       toast.success('Chat deleted');
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not delete chat');
+    } finally {
+      setDeleting((set) => {
+        const next = new Set(set);
+        next.delete(conversation._id);
+        return next;
+      });
     }
   }
 
   async function clearConversations() {
+    if (clearing) return;
     if (!window.confirm('Delete all of your previous assistant chats? This cannot be undone.')) return;
+    setClearing(true);
     try {
       const { data } = await api.delete('/ai/conversations');
       setConversations([]);
@@ -73,6 +86,8 @@ export default function Assistant() {
       toast.success(`${data.deleted} chat${data.deleted === 1 ? '' : 's'} deleted`);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not delete chats');
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -114,10 +129,11 @@ export default function Assistant() {
                   type="button"
                   aria-label={`Delete chat ${c.title}`}
                   title="Delete chat"
-                  className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+                  className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-60 dark:hover:bg-red-950"
+                  disabled={deleting.has(c._id)}
                   onClick={() => deleteConversation(c)}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  {deleting.has(c._id) ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                 </button>
               </li>
             ))}
@@ -126,9 +142,10 @@ export default function Assistant() {
             <button
               type="button"
               className="mt-3 w-full rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+              disabled={clearing}
               onClick={clearConversations}
             >
-              Clear all chats
+              {clearing ? 'Deleting…' : 'Clear all chats'}
             </button>
           )}
         </Card>

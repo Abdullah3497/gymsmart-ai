@@ -117,56 +117,66 @@ export const insights = asyncHandler(async (req, res) => {
   const expiryToday = startOfGymDay();
   const expiryWeek = addGymDays(expiryToday, 8);
 
-  const revenueTrend = [];
-  for (let i = 5; i >= 0; i -= 1) {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i, 15); // mid-month anchor: immune to timezone offsets
-    // Use Pakistan gym-calendar month boundaries (same as the dashboard), not server-local time.
-    const start = startOfMonth(d);
-    const end = endOfMonth(d);
-    const [agg] = await Payment.aggregate([
-      { $match: { gym: gymId, voidedAt: null, paidAt: { $gte: start, $lte: end } } },
-      { $group: { _id: null, total: { $sum: '$amountPaid' } } },
-    ]);
-    revenueTrend.push({
-      month: start.toLocaleString('en-PK', { month: 'short', timeZone: 'Asia/Karachi' }),
-      revenue: agg?.total || 0,
-    });
-  }
+  // Queries run in parallel: each one is a round trip to the database.
+  const revenueTrendPromise = Promise.all(
+    [5, 4, 3, 2, 1, 0].map(async (i) => {
+      const d = new Date();
+      d.setMonth(d.getMonth() - i, 15); // mid-month anchor: immune to timezone offsets
+      // Use Pakistan gym-calendar month boundaries (same as the dashboard), not server-local time.
+      const start = startOfMonth(d);
+      const end = endOfMonth(d);
+      const [agg] = await Payment.aggregate([
+        { $match: { gym: gymId, voidedAt: null, paidAt: { $gte: start, $lte: end } } },
+        { $group: { _id: null, total: { $sum: '$amountPaid' } } },
+      ]);
+      return {
+        month: start.toLocaleString('en-PK', { month: 'short', timeZone: 'Asia/Karachi' }),
+        revenue: agg?.total || 0,
+      };
+    })
+  );
 
-  const attendanceTrend = [];
-  for (let i = 13; i >= 0; i -= 1) {
-    const d = addDays(today, -i);
-    const count = await Attendance.countDocuments({ gym: gymId, dateKey: dateKey(d) });
-    attendanceTrend.push({ date: dateKey(d), count });
-  }
+  const trendKeys = Array.from({ length: 14 }, (_, n) => dateKey(addDays(today, n - 13)));
+  const attendancePromise = Attendance.aggregate([
+    { $match: { gym: gymId, dateKey: { $in: trendKeys } } },
+    { $group: { _id: '$dateKey', count: { $sum: 1 } } },
+  ]);
 
-  const totalMembers = await Member.countDocuments({ gym: gymId, membershipStatus: { $ne: 'archived' } });
-  const expired = await Member.countDocuments({ gym: gymId, membershipStatus: 'expired' });
-  const active = await Member.countDocuments({ gym: gymId, membershipStatus: 'active' });
-  const expiringSoon = await Member.countDocuments({
-    gym: gymId,
-    membershipStatus: { $ne: 'archived' },
-    membershipExpiryDate: { $gte: expiryToday, $lt: expiryWeek },
-  });
+  const [revenueTrend, attendanceCounts, totalMembers, expired, active, expiringSoon, pending] = await Promise.all([
+    revenueTrendPromise,
+    attendancePromise,
+    Member.countDocuments({ gym: gymId, membershipStatus: { $ne: 'archived' } }),
+    Member.countDocuments({ gym: gymId, membershipStatus: 'expired' }),
+    Member.countDocuments({ gym: gymId, membershipStatus: 'active' }),
+    Member.countDocuments({
+      gym: gymId,
+      membershipStatus: { $ne: 'archived' },
+      membershipExpiryDate: { $gte: expiryToday, $lt: expiryWeek },
+    }),
+    outstandingSummary(gymId),
+  ]);
+  const countByKey = new Map(attendanceCounts.map((row) => [row._id, row.count]));
+  const attendanceTrend = trendKeys.map((key) => ({ date: key, count: countByKey.get(key) || 0 }));
 
-  const pending = await outstandingSummary(gymId);
-
-  const renewedThisMonth = await Member.countDocuments({
-    gym: gymId,
-    membershipStatus: 'active',
-    membershipStartDate: { $gte: startOfMonth(), $lte: endOfMonth() },
-  });
+  const [renewedThisMonth, followUps, retention, awaitingPayment] = await Promise.all([
+    Member.countDocuments({
+      gym: gymId,
+      membershipStatus: 'active',
+      membershipStartDate: { $gte: startOfMonth(), $lte: endOfMonth() },
+    }),
+    FollowUp.countDocuments({
+      gym: gymId,
+      outcome: 'pending',
+      status: { $in: ['draft', 'approved', 'sent'] },
+    }),
+    // Calculated retention lists and rule-based next actions (not AI).
+    retentionFacts(gymId),
+    Member.countDocuments({ gym: gymId, membershipStatus: 'pending_payment' }),
+  ]);
   const renewalRate =
     renewedThisMonth + expired === 0
       ? 0
       : Math.round((renewedThisMonth / (renewedThisMonth + expired)) * 100);
-
-  const followUps = await FollowUp.countDocuments({
-    gym: gymId,
-    outcome: 'pending',
-    status: { $in: ['draft', 'approved', 'sent'] },
-  });
 
   const facts = {
     totalMembers,
@@ -180,9 +190,6 @@ export const insights = asyncHandler(async (req, res) => {
     openFollowUps: followUps,
     thisMonthRevenuePkr: revenueTrend[revenueTrend.length - 1]?.revenue || 0,
   };
-  // Calculated retention lists and rule-based next actions (not AI).
-  const retention = await retentionFacts(gymId);
-  const awaitingPayment = await Member.countDocuments({ gym: gymId, membershipStatus: 'pending_payment' });
   Object.assign(facts, {
     awaitingPayment,
     inactive7To13Days: retention.counts.inactive7,
