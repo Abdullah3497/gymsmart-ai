@@ -33,6 +33,8 @@ const gymSchema = new mongoose.Schema(
     chatwootInboxId: { type: String, select: false },
     chatwootApiTokenEncrypted: { type: String, select: false },
     chatwootWebhookSecretEncrypted: { type: String, select: false },
+    // Optional token of a separate Chatwoot agent (e.g. "GymSmart AI") so AI replies show under its name.
+    chatwootAiApiTokenEncrypted: { type: String, select: false },
     // Gemini answers member WhatsApp messages (handing off to staff when needed). Off until the owner enables it.
     whatsappAutoReply: { type: Boolean, default: false },
     subscriptionPlan: { type: String, enum: ['starter', 'pro'], default: 'starter' },

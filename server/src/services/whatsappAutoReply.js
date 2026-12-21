@@ -4,7 +4,7 @@ export const AUTO_REPLY_LIMITS = {
   maxReplyChars: 700,
   staleMessageMs: 10 * 60 * 1000, // never answer messages older than this (e.g. after an outage)
   quietPeriodMs: 20 * 1000, // wait until the member has stopped sending, then answer everything together
-  maxRepliesPerHour: 5,
+  maxRepliesPerHour: 30, // safety cap against loops and runaway cost; staff get a private note when hit
   historyMessages: 8,
 };
 

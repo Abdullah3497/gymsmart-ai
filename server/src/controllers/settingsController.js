@@ -48,18 +48,27 @@ export const getChatwootIntegration = asyncHandler(async (req, res) => {
     accountId: gym.chatwootAccountId || '',
     inboxId: gym.chatwootInboxId || '',
     apiTokenConfigured: Boolean(gym.chatwootApiTokenEncrypted),
+    aiApiTokenConfigured: Boolean(gym.chatwootAiApiTokenEncrypted),
     webhookSecretConfigured: Boolean(gym.chatwootWebhookSecretEncrypted),
   });
 });
 
 export const updateChatwootIntegration = asyncHandler(async (req, res) => {
-  const { baseUrl, accountId, inboxId, apiToken, webhookSecret } = req.body || {};
+  const body = req.body || {};
+  const { baseUrl, accountId, inboxId, clearAiApiToken } = body;
+  // A blank secret field means "keep the current value".
+  const blankToUndefined = (value) => (value === '' ? undefined : value);
+  const apiToken = blankToUndefined(body.apiToken);
+  const aiApiToken = blankToUndefined(body.aiApiToken);
+  const webhookSecret = blankToUndefined(body.webhookSecret);
   if (!validChatwootId(accountId) || !validChatwootId(inboxId)) {
     throw new AppError('Valid Chatwoot account and inbox IDs are required', 400);
   }
   if (
     (apiToken !== undefined &&
       (typeof apiToken !== 'string' || apiToken.length < 16 || apiToken.length > 4096)) ||
+    (aiApiToken !== undefined &&
+      (typeof aiApiToken !== 'string' || aiApiToken.length < 16 || aiApiToken.length > 4096)) ||
     (webhookSecret !== undefined &&
       (typeof webhookSecret !== 'string' || webhookSecret.length < 24 || webhookSecret.length > 4096))
   ) {
@@ -67,7 +76,7 @@ export const updateChatwootIntegration = asyncHandler(async (req, res) => {
   }
 
   const gym = await Gym.findById(req.gymId).select(
-    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted +chatwootWebhookSecretEncrypted'
+    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted +chatwootWebhookSecretEncrypted +chatwootAiApiTokenEncrypted'
   );
   if (!gym) throw new AppError('Gym not found', 404);
   if (!apiToken && !gym.chatwootApiTokenEncrypted) {
@@ -82,6 +91,8 @@ export const updateChatwootIntegration = asyncHandler(async (req, res) => {
   gym.chatwootInboxId = inboxId;
   if (apiToken) gym.chatwootApiTokenEncrypted = encryptIntegrationSecret(apiToken);
   if (webhookSecret) gym.chatwootWebhookSecretEncrypted = encryptIntegrationSecret(webhookSecret);
+  if (aiApiToken) gym.chatwootAiApiTokenEncrypted = encryptIntegrationSecret(aiApiToken);
+  else if (clearAiApiToken === true) gym.chatwootAiApiTokenEncrypted = undefined;
   try {
     await gym.save();
   } catch (error) {
@@ -97,6 +108,7 @@ export const updateChatwootIntegration = asyncHandler(async (req, res) => {
     accountId: gym.chatwootAccountId,
     inboxId: gym.chatwootInboxId,
     apiTokenConfigured: true,
+    aiApiTokenConfigured: Boolean(gym.chatwootAiApiTokenEncrypted),
     webhookSecretConfigured: true,
   });
 });

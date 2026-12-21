@@ -45,7 +45,7 @@ function positiveInteger(value, fallback) {
 
 async function getApiConfig(gymId) {
   const gym = await Gym.findById(gymId).select(
-    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted'
+    '+chatwootBaseUrl +chatwootAccountId +chatwootInboxId +chatwootApiTokenEncrypted +chatwootAiApiTokenEncrypted'
   );
   if (!gym) return null;
   const baseUrl = gym.chatwootBaseUrl || '';
@@ -87,6 +87,9 @@ async function getApiConfig(gymId) {
   return {
     baseUrl: url.origin,
     apiToken,
+    aiApiToken: gym.chatwootAiApiTokenEncrypted
+      ? decryptIntegrationSecret(gym.chatwootAiApiTokenEncrypted)
+      : '',
     accountId,
     inboxId,
     timeout: positiveInteger(process.env.CHATWOOT_HTTP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
@@ -973,6 +976,13 @@ export async function processChatwootWebhook(req) {
         storedMessage,
         conversationId,
       });
+      // A person replying in a conversation assigned to the AI takes it over.
+      await takeOverFromAi({
+        gymId: mapping.gym,
+        conversationId,
+        assigneeId: numericId(objectValue(objectValue(conversation.meta).assignee).id ?? conversation.assignee_id),
+        staffUserId: numericId(objectValue(message.sender || body.sender).id),
+      });
       return { ok: true, whatsapp };
     }
     return { ok: true };
@@ -1000,12 +1010,50 @@ function whatsappErrorCode(error) {
   return 'whatsapp_send_failed';
 }
 
-async function postPrivateNote(gymId, conversationId, content, fetchImpl = fetch) {
+// Chatwoot user id of the AI agent (from its token), cached per token for the process lifetime.
+const aiAgentIds = new Map();
+async function aiAgentUserId(config, fetchImpl = fetch) {
+  if (!config.aiApiToken) return '';
+  if (aiAgentIds.has(config.aiApiToken)) return aiAgentIds.get(config.aiApiToken);
+  const profile = responseObject(
+    await chatwootRequest(aiConfig(config), '/api/v1/profile', { fetchImpl })
+  );
+  const id = numericId(profile.id);
+  if (id) aiAgentIds.set(config.aiApiToken, id);
+  return id;
+}
+
+async function takeOverFromAi({ gymId, conversationId, assigneeId, staffUserId, fetchImpl = fetch }) {
+  try {
+    if (!assigneeId || !staffUserId) return;
+    const config = await getApiConfig(gymId);
+    if (!config?.aiApiToken) return;
+    const aiId = await aiAgentUserId(config, fetchImpl);
+    if (!aiId || aiId !== assigneeId || aiId === staffUserId) return;
+    await chatwootRequest(
+      config,
+      accountPath(config, `/conversations/${encodeURIComponent(conversationId)}/assignments`),
+      { method: 'POST', body: { assignee_id: Number(staffUserId) }, fetchImpl }
+    );
+  } catch (error) {
+    logEvent('error', 'chatwoot_ai_takeover_failed', {
+      gymId: gymId.toString(),
+      errorCode: chatwootErrorCode(error),
+    });
+  }
+}
+
+// Posts made by the AI use the AI agent's token when the gym configured one.
+function aiConfig(config) {
+  return config.aiApiToken ? { ...config, apiToken: config.aiApiToken } : config;
+}
+
+async function postPrivateNote(gymId, conversationId, content, fetchImpl = fetch, { asAi = false } = {}) {
   try {
     const config = await getApiConfig(gymId);
     if (!config) return;
     await chatwootRequest(
-      config,
+      asAi ? aiConfig(config) : config,
       accountPath(config, `/conversations/${encodeURIComponent(conversationId)}/messages`),
       { method: 'POST', body: { content, message_type: 'outgoing', private: true }, fetchImpl }
     );
@@ -1109,16 +1157,38 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   if (!member || member.membershipStatus === 'archived') {
     return markAutoReply(ids, gymId, 'skipped', 'member_unavailable');
   }
-  // A manual staff reply in this conversation (one GymSmart forwarded to WhatsApp) means staff took over.
-  const staffTookOver = await ChatwootMessage.exists({
-    gym: gymId,
-    member: member._id,
-    conversationId,
-    direction: 'outgoing',
-    aiGenerated: { $ne: true },
-    whatsappStatus: { $in: ['sending', 'sent', 'failed'] },
-  });
-  if (staffTookOver) return markAutoReply(ids, gymId, 'skipped', 'staff_replied');
+  // Who answers is decided by the Chatwoot assignee: the AI agent -> AI; a person -> that person;
+  // unassigned -> AI, unless staff already replied manually in this conversation.
+  let assigneeId = '';
+  let aiId = '';
+  try {
+    const live = responseObject(
+      await chatwootRequest(config, accountPath(config, `/conversations/${encodeURIComponent(conversationId)}`), {
+        fetchImpl,
+      })
+    );
+    assigneeId = numericId(objectValue(objectValue(live.meta).assignee).id ?? live.assignee_id);
+    aiId = await aiAgentUserId(config, fetchImpl);
+  } catch (error) {
+    // Unknown assignee: answer nothing now; retried next cycle until the messages go stale.
+    logEvent('error', 'whatsapp_auto_reply_assignee_check_failed', {
+      gymId: gymId.toString(),
+      errorCode: chatwootErrorCode(error),
+    });
+    return 'retry_later';
+  }
+  if (assigneeId && assigneeId !== aiId) return markAutoReply(ids, gymId, 'skipped', 'assigned_to_staff');
+  if (!assigneeId) {
+    const staffReplied = await ChatwootMessage.exists({
+      gym: gymId,
+      member: member._id,
+      conversationId,
+      direction: 'outgoing',
+      aiGenerated: { $ne: true },
+      whatsappStatus: { $in: ['sending', 'sent', 'failed'] },
+    });
+    if (staffReplied) return markAutoReply(ids, gymId, 'skipped', 'staff_replied');
+  }
   const recentAiReplies = await ChatwootMessage.countDocuments({
     gym: gymId,
     member: member._id,
@@ -1126,6 +1196,13 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
     sentAt: { $gte: new Date(now.getTime() - 60 * 60 * 1000) },
   });
   if (recentAiReplies >= AUTO_REPLY_LIMITS.maxRepliesPerHour) {
+    await postPrivateNote(
+      gymId,
+      conversationId,
+      `AI auto-reply paused: it already sent ${AUTO_REPLY_LIMITS.maxRepliesPerHour} replies to this member in the last hour. Please reply to the member.`,
+      fetchImpl,
+      { asAi: true }
+    );
     return markAutoReply(ids, gymId, 'skipped', 'rate_limited');
   }
   const claimed = [];
@@ -1173,7 +1250,7 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   } catch (error) {
     const errorCode = whatsappErrorCode(error);
     logEvent('error', 'whatsapp_auto_reply_send_failed', { gymId: gymId.toString(), errorCode });
-    await postPrivateNote(gymId, conversationId, `AI auto-reply could not be sent to WhatsApp (${errorCode}). Please reply to the member.`, fetchImpl);
+    await postPrivateNote(gymId, conversationId, `AI auto-reply could not be sent to WhatsApp (${errorCode}). Please reply to the member.`, fetchImpl, { asAi: true });
     return markAutoReply(claimedIds, gymId, 'failed', 'send_failed');
   }
 
@@ -1197,7 +1274,7 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   try {
     const created = responseObject(
       await chatwootRequest(
-        config,
+        aiConfig(config),
         accountPath(config, `/conversations/${encodeURIComponent(conversationId)}/messages`),
         {
           method: 'POST',
@@ -1229,7 +1306,8 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
       gymId,
       conversationId,
       `AI auto-reply handed this conversation to staff${draft.reason ? `: ${draft.reason}` : ''}. Please reply to the member.`,
-      fetchImpl
+      fetchImpl,
+      { asAi: true }
     );
   }
   logEvent('info', 'whatsapp_auto_reply_sent', {

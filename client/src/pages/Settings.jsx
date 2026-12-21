@@ -34,6 +34,7 @@ export default function Settings() {
     accountId: '',
     inboxId: '',
     apiToken: '',
+    aiApiToken: '',
     webhookSecret: '',
     configured: false,
   });
@@ -218,6 +219,7 @@ export default function Settings() {
                   ...current,
                   ...data,
                   apiToken: '',
+                  aiApiToken: '',
                   webhookSecret: '',
                 }));
                 toast.success('Chatwoot settings saved');
@@ -266,6 +268,14 @@ export default function Settings() {
               onChange={(event) => setChatwoot({ ...chatwoot, webhookSecret: event.target.value })}
               required={!chatwoot.webhookSecretConfigured}
             />
+            <Input
+              id="cw-ai-token"
+              label={`AI agent API token (optional: AI replies show under this agent's name)${chatwoot.aiApiTokenConfigured ? ' (leave blank to keep current)' : ''}`}
+              type="password"
+              autoComplete="new-password"
+              value={chatwoot.aiApiToken}
+              onChange={(event) => setChatwoot({ ...chatwoot, aiApiToken: event.target.value })}
+            />
             <div className="md:col-span-2">
               <Button>Save Chatwoot connection</Button>
             </div>
@@ -300,8 +310,9 @@ export default function Settings() {
               <span className="block text-slate-500">
                 Gemini answers members' gym questions on WhatsApp using your gym details, plans and that member's own
                 membership, and hands payments, complaints and refunds to staff with a private note. Quick back-to-back
-                messages get one reply. When you reply to a member yourself in Chatwoot, the AI stops in that
-                conversation; click Resolve in Chatwoot when you are done, and the AI answers their next message.
+                messages get one reply. In Chatwoot, the conversation's assignee decides who answers: assigned to the AI
+                agent, the AI replies; assigned to a person, only that person replies. Replying yourself takes the
+                conversation over; assign it back to the AI agent (or Resolve it) to hand it back.
               </span>
             </span>
           </label>

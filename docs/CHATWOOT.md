@@ -17,11 +17,18 @@ returned to the browser after saving.
 
 **AI auto-reply (optional, off by default):** an owner can enable it under Settings → WhatsApp replies. When a member's WhatsApp message reaches Chatwoot, Gemini drafts a short reply. It sees only the gym's public details, active plans, that member's own membership, and the recent conversation. It waits until the member has been quiet for 20 seconds and answers quick back-to-back messages in one reply. GymSmart sends the reply to WhatsApp and posts it in the conversation. Payments, refunds, freezes, complaints, injuries, and anything it cannot answer are handed to staff with a private note. It is only for gym questions; it politely declines unrelated topics.
 
-**Taking over:** when staff reply manually in a conversation, the AI stops answering in that conversation, with no time limit. When you are done, click **Resolve** in Chatwoot. The member's next message opens a new conversation, and the AI answers again.
+**Separate AI agent (optional):** create a Chatwoot agent named e.g. "GymSmart AI", add it to the WhatsApp inbox, and paste its access token (Profile settings → Access token) into Settings → Chatwoot connection → **AI agent API token**. AI replies and AI handoff notes then appear under that agent's name, while everything else uses the main token.
+
+**Who answers (Chatwoot assignee):**
+- **Assigned to the AI agent:** the AI replies, even if staff replied earlier.
+- **Assigned to a person:** the AI stays silent.
+- **Unassigned:** the AI replies, unless staff already replied manually in that conversation.
+
+If a person replies while the conversation is assigned to the AI agent, GymSmart reassigns it to that person. To hand a conversation back, assign it to the AI agent, or click **Resolve**: the member's next message opens a new conversation.
 
 It also never answers:
 - messages older than 10 minutes (for example, ones replayed after an outage)
-- more than 5 times per member in an hour
+- more than 30 times per member in an hour (staff get a private note)
 - archived members
 - when Gemini is unavailable (nothing is sent)
 

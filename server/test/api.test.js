@@ -2967,13 +2967,14 @@ test('staff replies typed in Chatwoot are sent to the member on WhatsApp exactly
   }
 });
 
-test('AI auto-reply combines quick back-to-back messages, stays silent after a manual staff reply until the conversation is resolved', async () => {
+test('AI auto-reply combines quick messages; the Chatwoot assignee (AI agent, person, or none) decides who answers', async () => {
   const { setGeminiModelFactory } = await import('../src/services/gemini.js');
   const { processPendingAutoReplies } = await import('../src/services/chatwoot.js');
   const prompts = [];
   let aiResponse = { reply: 'We open at 6 AM and close at 10 PM. See you soon!', handoff: false };
   let aiFails = false;
   const conversationStatus = { 72: 'open' };
+  const conversationAssignee = {};
   let nextConversationId = 71;
   setGeminiModelFactory(() => ({
     generateContent: async (prompt) => {
@@ -2986,12 +2987,14 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
   let nextMessageId = 900;
   const chatwoot = await startWahaMock(async (req, res, rawBody) => {
     const body = rawBody ? JSON.parse(rawBody) : null;
-    chatwootCalls.push({ method: req.method, path: req.url, body });
+    chatwootCalls.push({ method: req.method, path: req.url, body, token: req.headers.api_access_token || req.headers.authorization });
     res.writeHead(200, { 'content-type': 'application/json' });
     const single = req.url.match(/\/conversations\/(\d+)$/);
     if (req.method === 'GET' && single) {
-      return res.end(JSON.stringify({ id: Number(single[1]), status: conversationStatus[single[1]] || 'open' }));
+      const assignee = conversationAssignee[single[1]];
+      return res.end(JSON.stringify({ id: Number(single[1]), status: conversationStatus[single[1]] || 'open', meta: assignee ? { assignee: { id: assignee } } : {} }));
     }
+    if (req.method === 'GET' && req.url === '/api/v1/profile') return res.end(JSON.stringify({ id: 3, name: 'GymSmart AI' }));
     if (req.method === 'GET') return res.end(JSON.stringify({ payload: [] }));
     if (req.method === 'POST' && req.url.endsWith('/contacts')) {
       return res.end(JSON.stringify({ payload: { id: 71, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-71' }] } }));
@@ -3022,7 +3025,16 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
 
   try {
     const owner = await registerOwner('Auto Reply Gym');
-    await configureChatwootGym(owner, chatwoot.url);
+    const webhookSecret = await configureChatwootGym(owner, chatwoot.url);
+    const aiToken = 'gymsmart-ai-agent-token-long-enough';
+    const setAiToken = await request('/settings/integrations/chatwoot', {
+      method: 'PATCH',
+      token: owner.token,
+      body: { baseUrl: chatwoot.url, accountId: '123', inboxId: '77', aiApiToken: aiToken },
+    });
+    assert.equal(setAiToken.response.status, 200, JSON.stringify(setAiToken.data));
+    assert.equal(setAiToken.data.aiApiTokenConfigured, true);
+    assert.equal(JSON.stringify(setAiToken.data).includes(aiToken), false);
     await createPlan(owner.token, { name: 'Monthly Gold', pricePkr: 4500, durationDays: 30 });
     const member = await createMember(owner.token, { phone: '0300 123 4567', fullName: 'Ali Raza' });
     await createMember(owner.token, { phone: '0300 765 4321', fullName: 'Secret Othermember' });
@@ -3077,6 +3089,9 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
     const posted = chatwootCalls.filter((c) => c.method === 'POST' && c.path.endsWith('/conversations/72/messages') && c.body?.message_type === 'outgoing' && !c.body.private);
     assert.equal(posted.length, 1);
     assert.equal(posted[0].body.content_attributes.gymsmart_ai, true);
+    assert.match(posted[0].token, /gymsmart-ai-agent-token/, 'AI replies are posted as the AI agent');
+    const memberSync = chatwootCalls.find((c) => c.method === 'POST' && c.path.endsWith('/conversations'));
+    assert.doesNotMatch(memberSync.token, /gymsmart-ai-agent-token/, 'everything else uses the main token');
     assert.match(posted[0].body.source_id, /^gymsmart-ai:/);
     const aiRecord = await ChatwootMessage.findOne({ gym: owner.gym._id, aiGenerated: true });
     assert.equal(aiRecord.whatsappStatus, 'sent');
@@ -3092,6 +3107,7 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
     assert.equal(sends.length, 2);
     const handoffNote = chatwootCalls.find((c) => c.body?.private === true && /handed this conversation to staff/.test(c.body.content));
     assert.match(handoffNote.body.content, /member asked for a refund/);
+    assert.match(handoffNote.token, /gymsmart-ai-agent-token/);
 
     // Stale messages (e.g. replayed after an outage) are never answered.
     const stale = await inbound('Are you open?', { ageSeconds: 3600 });
@@ -3126,13 +3142,53 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
     assert.equal(await status(afterStaff), 'skipped');
     assert.equal(sends.length, 2);
 
+    // Assigning the conversation to the AI agent hands it back, even after a manual staff reply.
+    conversationAssignee[72] = 3;
+    aiResponse = { reply: 'Our evening batch starts at 6 PM.', handoff: false };
+    const backToAi = await inbound('When is the evening batch?');
+    await afterQuiet();
+    assert.equal(await status(backToAi), 'sent');
+    assert.equal(sends.length, 3);
+
+    // Assigned to a person: the AI stays silent.
+    conversationAssignee[72] = 2;
+    const toPerson = await inbound('Hello?');
+    await afterQuiet();
+    assert.equal(await status(toPerson), 'skipped');
+    assert.equal(sends.length, 3);
+
+    // A person replying while the AI is assigned takes the conversation over (reassigned to them).
+    conversationAssignee[72] = 3;
+    const staffEvent = {
+      event: 'message_created',
+      id: 7001,
+      account: { id: 123 },
+      inbox: { id: 77 },
+      message_type: 1,
+      private: false,
+      content: 'Front desk here, I will help you.',
+      sender: { id: 2, type: 'user', name: 'Front desk' },
+      created_at: Math.floor(Date.now() / 1000),
+      conversation: { id: 72, inbox_id: 77, contact_id: 71, status: 'open', meta: { assignee: { id: 3 } } },
+    };
+    const staffHook = await request('/integrations/chatwoot/webhook', {
+      method: 'POST',
+      body: staffEvent,
+      extraHeaders: signedChatwootHeaders(staffEvent, 'takeover-1', undefined, {}, webhookSecret),
+    });
+    assert.equal(staffHook.data.whatsapp, 'sent', JSON.stringify(staffHook.data));
+    assert.equal(sends.length, 4);
+    const reassign = chatwootCalls.find((c) => c.method === 'POST' && c.path.endsWith('/conversations/72/assignments'));
+    assert.equal(reassign.body.assignee_id, 2);
+    conversationAssignee[72] = 2;
+
     // Staff resolve the conversation in Chatwoot: the next message opens a new conversation the AI answers.
     conversationStatus[72] = 'resolved';
     aiResponse = { reply: 'Yes, the gym is open on Sunday from 10 AM.', handoff: false };
     const afterResolve = await inbound('Are you open on Sunday?');
     await afterQuiet();
     assert.equal(await status(afterResolve), 'sent');
-    assert.equal(sends.length, 3);
+    assert.equal(sends.length, 5);
     const newConversation = (await ChatwootMessage.findOne({ providerMessageId: afterResolve })).conversationId;
     assert.notEqual(newConversation, '72');
     assert.ok(await ChatwootMessage.exists({ aiGenerated: true, conversationId: newConversation }));
@@ -3141,7 +3197,7 @@ test('AI auto-reply combines quick back-to-back messages, stays silent after a m
     await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { whatsappAutoReply: false } });
     await inbound('One more question');
     await afterQuiet();
-    assert.equal(sends.length, 3);
+    assert.equal(sends.length, 5);
   } finally {
     setGeminiModelFactory(null);
     if (previousBinding === undefined) delete process.env.WAHA_SESSION_GYM_ID;
