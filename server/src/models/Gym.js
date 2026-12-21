@@ -43,6 +43,13 @@ const gymSchema = new mongoose.Schema(
       paymentAlerts: { type: Boolean, default: true },
       attendanceDigest: { type: Boolean, default: false },
     },
+    // Membership activation policy: full payment always activates; nothing paid never does
+    // (unless the owner records complimentary/credit with a reason). Partial payment is configurable.
+    allowPartialActivation: { type: Boolean, default: true },
+    // Whether staff (not only the owner) may override a blocked check-in with a reason.
+    staffCanOverrideCheckIn: { type: Boolean, default: false },
+    lastDailyRunKey: { type: String, default: '' },
+    receiptSeq: { type: Number, default: 0 },
     memberSeq: { type: Number, default: 0 },
     posSeq: { type: Number, default: 0 },
   },

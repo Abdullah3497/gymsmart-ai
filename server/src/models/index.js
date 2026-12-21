@@ -20,3 +20,5 @@ export { GymInquiry } from './GymInquiry.js';
 export { RenewalRequest } from './RenewalRequest.js';
 export { Product } from './Product.js';
 export { PosSale } from './PosSale.js';
+export { Notification } from './Notification.js';
+export { Expense, EXPENSE_CATEGORIES } from './Expense.js';

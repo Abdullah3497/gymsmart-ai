@@ -6,14 +6,20 @@ import { logActivity } from '../services/activity.js';
 import {
   recordMembershipPayment,
   outstandingSummary,
+  voidPayment,
 } from '../services/paymentLedger.js';
+import { notify } from '../services/notifications.js';
 import { endOfMonth, startOfMonth } from '../utils/dates.js';
 
 export const listPayments = asyncHandler(async (req, res) => {
   const { status, q } = req.query;
   const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 12 });
   const filter = { gym: req.gymId };
-  if (status && status !== 'all') filter.status = status;
+  if (status === 'voided') filter.voidedAt = { $ne: null };
+  else if (status && status !== 'all') {
+    filter.status = status;
+    filter.voidedAt = null;
+  }
   if (q) {
     const safeQ = escapeRegex(q);
     const members = await Member.find({
@@ -54,6 +60,7 @@ export const createPayment = asyncHandler(async (req, res) => {
     notes,
     idempotencyKey,
     allowedMethods: gym?.paymentMethods?.length ? gym.paymentMethods : undefined,
+    recordedBy: req.user._id,
   });
   const payment = await result.payment.populate([
     { path: 'member', select: 'fullName memberCode' },
@@ -70,8 +77,45 @@ export const createPayment = asyncHandler(async (req, res) => {
     ...payment.toObject(),
     balance: result.balance,
     duplicate: result.duplicate,
+    membershipStatus: result.membershipStatus,
   });
 });
+
+function voidHandler(type) {
+  return asyncHandler(async (req, res) => {
+    const payment = await voidPayment({
+      gymId: req.gymId,
+      paymentId: req.params.id,
+      type,
+      reason: req.body?.reason,
+      refundMethod: req.body?.refundMethod,
+      actor: req.user,
+    });
+    const populated = await payment.populate([
+      { path: 'member', select: 'fullName memberCode' },
+      { path: 'plan', select: 'name' },
+    ]);
+    const label = type === 'refund' ? 'Refunded payment' : 'Voided payment';
+    await logActivity(req.gymId, req.user._id, label, 'Payment', payment._id, {
+      member: populated.member?.fullName,
+      amount: payment.amountPaid,
+      receiptNo: payment.receiptNo || undefined,
+      reason: payment.voidReason,
+    });
+    notify({
+      gymId: req.gymId,
+      type: 'payment',
+      permission: 'payments',
+      title: `${label}: PKR ${payment.amountPaid.toLocaleString('en-PK')}`,
+      body: `${populated.member?.fullName || 'Member'}${payment.receiptNo ? ` · ${payment.receiptNo}` : ''} · ${payment.voidReason}`,
+      link: '/app/payments',
+    });
+    res.json(populated);
+  });
+}
+
+export const voidPaymentRecord = voidHandler('void');
+export const refundPaymentRecord = voidHandler('refund');
 
 export const outstanding = asyncHandler(async (req, res) => {
   res.json(await outstandingSummary(req.gymId));
@@ -82,6 +126,7 @@ export const monthlyReport = asyncHandler(async (req, res) => {
   const end = endOfMonth();
   const items = await Payment.find({
     gym: req.gymId,
+    voidedAt: null,
     paidAt: { $gte: start, $lte: end },
   }).populate('member', 'fullName');
   const collected = items.reduce((s, p) => s + p.amountPaid, 0);

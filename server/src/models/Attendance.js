@@ -7,6 +7,11 @@ const attendanceSchema = new mongoose.Schema(
     checkInAt: { type: Date, required: true },
     checkOutAt: { type: Date, default: null },
     dateKey: { type: String, required: true },
+    // Check-in allowed despite an inactive membership, by an authorised user with a reason.
+    override: { type: Boolean, default: false },
+    overrideReason: { type: String, trim: true, default: '', maxlength: 300 },
+    overrideStatus: { type: String, default: '' },
+    checkedInBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
 );

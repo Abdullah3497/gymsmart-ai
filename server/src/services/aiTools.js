@@ -72,20 +72,21 @@ export async function runTool(name, gymId) {
     }
     case 'get_month_revenue': {
       const [agg] = await Payment.aggregate([
-        { $match: { gym: gymId, paidAt: { $gte: startOfMonth(), $lte: endOfMonth() } } },
+        { $match: { gym: gymId, voidedAt: null, paidAt: { $gte: startOfMonth(), $lte: endOfMonth() } } },
         { $group: { _id: null, total: { $sum: '$amountPaid' } } },
       ]);
       return { monthRevenuePkr: agg?.total || 0 };
     }
     case 'compare_month_revenue': {
       const [thisM] = await Payment.aggregate([
-        { $match: { gym: gymId, paidAt: { $gte: startOfMonth(), $lte: endOfMonth() } } },
+        { $match: { gym: gymId, voidedAt: null, paidAt: { $gte: startOfMonth(), $lte: endOfMonth() } } },
         { $group: { _id: null, total: { $sum: '$amountPaid' } } },
       ]);
       const [lastM] = await Payment.aggregate([
         {
           $match: {
             gym: gymId,
+            voidedAt: null,
             paidAt: { $gte: startOfPrevMonth(), $lte: endOfPrevMonth() },
           },
         },

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Member, Membership, Payment } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { startOfGymDay } from '../utils/dates.js';
+import { nextReceiptNo, refreshMemberMemberships } from './membershipService.js';
 
 export const PAYMENT_METHODS = ['cash', 'bank_transfer', 'jazzcash', 'easypaisa'];
 
@@ -119,7 +120,7 @@ async function initializePaymentLedger(membership, gymId, session) {
   if (membership.paymentLedgerInitialized) return membership;
 
   const aggregate = Payment.aggregate([
-    { $match: { gym: gymId, membership: membership._id } },
+    { $match: { gym: gymId, membership: membership._id, voidedAt: null } },
     { $group: { _id: null, totalPaid: { $sum: '$amountPaid' } } },
   ]);
   if (session) aggregate.session(session);
@@ -149,6 +150,8 @@ function paymentDocument({
   notes,
   idempotencyKey,
   paidTotalMinor,
+  receiptNo,
+  recordedBy,
 }) {
   const balance = balanceFor(membership, paidTotalMinor);
   return {
@@ -163,6 +166,8 @@ function paymentDocument({
     paidAt,
     notes,
     idempotencyKey,
+    receiptNo: receiptNo || '',
+    recordedBy: recordedBy || null,
   };
 }
 
@@ -246,6 +251,7 @@ async function recordWithTransaction(input) {
             member,
             membership: updatedMembership,
             paidTotalMinor: updatedMembership.paidTotalMinor,
+            receiptNo: await nextReceiptNo(input.gymId, session),
           }),
         ],
         { session }
@@ -335,6 +341,7 @@ async function recordWithoutTransaction(input) {
         member,
         membership: claimed,
         paidTotalMinor: claimed.paidTotalMinor,
+        receiptNo: await nextReceiptNo(input.gymId),
       })
     );
   } catch (error) {
@@ -375,12 +382,21 @@ export async function recordMembershipPayment({
   notes = '',
   idempotencyKey,
   allowedMethods = PAYMENT_METHODS,
+  recordedBy = null,
 }) {
   if (!membershipId && memberId) {
     if (!mongoose.isValidObjectId(memberId)) throw new AppError('Member not found', 404);
     const member = await Member.findOne({ _id: memberId, gym: gymId }).select('currentMembership');
     if (!member) throw new AppError('Member not found', 404);
-    membershipId = member.currentMembership;
+    // Default to the oldest membership that still has a balance (an unpaid renewal first).
+    const owing = await Membership.find({
+      gym: gymId,
+      member: member._id,
+      status: { $ne: 'cancelled' },
+      $expr: { $lt: [{ $ifNull: ['$paidTotalMinor', 0] }, { $multiply: ['$pricePkr', 100] }] },
+    }).sort({ status: -1, startDate: 1 });
+    const pending = owing.find((m) => m.status === 'pending_payment');
+    membershipId = (pending || owing[0])?._id || member.currentMembership;
   }
   if (!membershipId) throw new AppError('A membership is required to record a payment', 409);
   const normalizedMethod = normalizePaymentMethod(method);
@@ -400,8 +416,20 @@ export async function recordMembershipPayment({
     paidAt: parsePaidAt(paidAt),
     notes: notes.trim(),
     idempotencyKey: validateIdempotencyKey(idempotencyKey),
+    recordedBy,
   };
 
+  const result = await recordPaymentInput(input);
+  // Payment may satisfy the activation policy (e.g. an unpaid renewal becomes active/scheduled).
+  const refreshed = await refreshMemberMemberships(gymId, result.payment.member);
+  const membership = refreshed?.memberships.find(
+    (m) => m._id.toString() === result.payment.membership?.toString()
+  );
+  return { ...result, membershipStatus: membership?.status || null };
+}
+
+async function recordPaymentInput(input) {
+  const { gymId } = input;
   try {
     return await recordWithTransaction(input);
   } catch (error) {
@@ -432,7 +460,7 @@ export async function recordMembershipPayment({
 export function buildMembershipBalances(memberships, payments) {
   const paidByMembership = new Map();
   for (const payment of payments) {
-    if (!payment.membership) continue;
+    if (!payment.membership || payment.voidedAt) continue;
     const key = payment.membership._id?.toString() || payment.membership.toString();
     paidByMembership.set(
       key,
@@ -443,13 +471,15 @@ export function buildMembershipBalances(memberships, payments) {
     membership,
     membershipId: membership._id,
     ...balanceFor(membership, paidByMembership.get(membership._id.toString()) || 0),
+    ...(membership.complimentary ? { status: 'paid' } : {}),
   }));
 }
 
 export async function getOutstandingMembershipBalances(gymId) {
   const memberships = await Membership.find({
     gym: gymId,
-    status: { $in: ['active', 'expired'] },
+    status: { $ne: 'cancelled' },
+    complimentary: { $ne: true },
   })
     .populate('member', 'fullName memberCode')
     .populate('plan', 'name')
@@ -458,7 +488,7 @@ export async function getOutstandingMembershipBalances(gymId) {
 
   const ids = memberships.map((membership) => membership._id);
   const groups = await Payment.aggregate([
-    { $match: { gym: gymId, membership: { $in: ids } } },
+    { $match: { gym: gymId, membership: { $in: ids }, voidedAt: null } },
     { $group: { _id: '$membership', totalPaid: { $sum: '$amountPaid' } } },
   ]);
   const paidByMembership = new Map(
@@ -470,6 +500,7 @@ export async function getOutstandingMembershipBalances(gymId) {
   return memberships
     .map((membership) => ({
       membershipId: membership._id,
+      membershipStatus: membership.status,
       member: membership.member,
       plan: membership.plan,
       amountDue: toMinorUnits(membership.pricePkr, { allowZero: true }) / 100,
@@ -495,4 +526,52 @@ export async function outstandingSummary(gymId) {
     total: items.reduce((sum, item) => sum + item.remainingBalance, 0),
     count: items.length,
   };
+}
+
+/**
+ * Void (entry error) or refund (money returned) a payment. The original record is kept, marked,
+ * and excluded from balances and collections; the membership balance and status are recomputed.
+ */
+export async function voidPayment({ gymId, paymentId, type, reason, refundMethod, actor }) {
+  if (!['void', 'refund'].includes(type)) throw new AppError('Invalid payment action', 400);
+  if (!mongoose.isValidObjectId(paymentId)) throw new AppError('Payment not found', 404);
+  const why = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+  if (why.length < 3) throw new AppError(`A reason is required to ${type} a payment`, 400);
+  const method = type === 'refund' ? normalizePaymentMethod(refundMethod || 'cash') : '';
+  if (type === 'refund' && !isAllowedPaymentMethod(method)) throw new AppError('Refund method is invalid', 400);
+
+  const payment = await Payment.findOneAndUpdate(
+    { _id: paymentId, gym: gymId, voidedAt: null },
+    {
+      $set: {
+        voidedAt: new Date(),
+        voidType: type,
+        voidReason: why,
+        voidedBy: actor?._id || null,
+        refundMethod: method,
+      },
+    },
+    { returnDocument: 'after' }
+  );
+  if (!payment) {
+    const exists = await Payment.exists({ _id: paymentId, gym: gymId });
+    throw new AppError(exists ? 'This payment was already voided or refunded' : 'Payment not found', exists ? 409 : 404);
+  }
+  if (payment.membership) {
+    const amountMinor = toMinorUnits(payment.amountPaid, { allowZero: true });
+    const membership = await Membership.findOne({ _id: payment.membership, gym: gymId });
+    if (membership?.paymentLedgerInitialized) {
+      const updated = await Membership.updateOne(
+        { _id: membership._id, gym: gymId, paidTotalMinor: { $gte: amountMinor } },
+        { $inc: { paidTotalMinor: -amountMinor } }
+      );
+      if (!updated.modifiedCount) {
+        // Ledger out of step: rebuild it from the valid payments.
+        await Membership.updateOne({ _id: membership._id, gym: gymId }, { $set: { paymentLedgerInitialized: false } });
+        await initializePaymentLedger(await Membership.findById(membership._id), gymId);
+      }
+    }
+    await refreshMemberMemberships(gymId, payment.member);
+  }
+  return payment;
 }

@@ -13,7 +13,7 @@ const memberSchema = new mongoose.Schema(
     currentMembership: { type: mongoose.Schema.Types.ObjectId, ref: 'Membership', default: null },
     membershipStatus: {
       type: String,
-      enum: ['active', 'expired', 'archived'],
+      enum: ['active', 'scheduled', 'expired', 'pending_payment', 'archived'],
       default: 'expired',
       index: true,
     },

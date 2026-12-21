@@ -1,4 +1,11 @@
-import { Attendance, Member } from '../models/index.js';
+import { Attendance, Gym, Member } from '../models/index.js';
+import { checkInEligibility } from '../services/membershipService.js';
+
+async function canOverride(req) {
+  if (req.user.role === 'owner') return true;
+  const gym = await Gym.findById(req.gymId).select('staffCanOverrideCheckIn');
+  return Boolean(gym?.staffCanOverrideCheckIn);
+}
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex, parsePagination } from '../middleware/validate.js';
@@ -21,23 +28,59 @@ export const checkIn = asyncHandler(async (req, res) => {
     throw new AppError('Member not found', 404);
   }
 
+  // Only members with an active (and not frozen) membership may check in. An owner, or staff if
+  // the gym allows it, can override with a recorded reason.
+  const eligibility = await checkInEligibility(req.gymId, member);
+  const { override, overrideReason } = req.body || {};
+  let overrideRecord = null;
+  if (!eligibility.allowed) {
+    if (override !== true) {
+      return res.status(403).json({
+        message: `${member.fullName}: ${eligibility.message}`,
+        code: 'membership_inactive',
+        status: eligibility.status,
+        canOverride: await canOverride(req),
+        member: { _id: member._id, fullName: member.fullName, memberCode: member.memberCode },
+      });
+    }
+    if (!(await canOverride(req))) {
+      throw new AppError('Only the gym owner can allow a check-in for an inactive membership', 403);
+    }
+    const reason = typeof overrideReason === 'string' ? overrideReason.trim().slice(0, 300) : '';
+    if (reason.length < 3) throw new AppError('A reason is required to override the check-in restriction', 400);
+    overrideRecord = { override: true, overrideReason: reason, overrideStatus: eligibility.status };
+  }
+
   const key = dateKey();
   const existing = await Attendance.findOne({ gym: req.gymId, member: member._id, dateKey: key });
   if (existing) {
     throw new AppError('This member is already checked in today', 409);
   }
 
-  const record = await Attendance.create({
-    gym: req.gymId,
-    member: member._id,
-    checkInAt: new Date(),
-    dateKey: key,
-  });
-  await logActivity(req.gymId, req.user._id, 'Check-in', 'Attendance', record._id, {
-    member: member.fullName,
-  });
+  let record;
+  try {
+    record = await Attendance.create({
+      gym: req.gymId,
+      member: member._id,
+      checkInAt: new Date(),
+      dateKey: key,
+      checkedInBy: req.user._id,
+      ...(overrideRecord || {}),
+    });
+  } catch (error) {
+    if (error.code === 11000) throw new AppError('This member is already checked in today', 409);
+    throw error;
+  }
+  await logActivity(
+    req.gymId,
+    req.user._id,
+    overrideRecord ? 'Check-in (override)' : 'Check-in',
+    'Attendance',
+    record._id,
+    { member: member.fullName, ...(overrideRecord ? { reason: overrideRecord.overrideReason, status: overrideRecord.overrideStatus } : {}) }
+  );
   const populated = await record.populate('member', 'fullName memberCode');
-  res.status(201).json(populated);
+  res.status(201).json({ ...populated.toObject(), warnings: eligibility.warnings || [] });
 });
 
 export const checkOut = asyncHandler(async (req, res) => {

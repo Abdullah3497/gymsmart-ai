@@ -15,6 +15,7 @@ import { sanitizeMember, signMemberToken } from '../middleware/auth.js';
 import { escapeRegex } from '../middleware/validate.js';
 import { assertPhoneAvailable } from '../utils/memberPhone.js';
 import { syncExpiredMemberships } from '../services/membershipService.js';
+import { notify } from '../services/notifications.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { startOfGymDay } from '../utils/dates.js';
 
@@ -307,15 +308,31 @@ export const portalCreateRenewalRequest = asyncHandler(async (req, res) => {
   } catch {
     throw new AppError('Preferred start date is invalid', 400);
   }
+  if (startDate < startOfGymDay()) throw new AppError('Preferred start date cannot be in the past', 400);
 
-  const request = await RenewalRequest.create({
-    gym: req.gymId,
-    member: req.member._id,
-    plan: plan._id,
-    preferredStartDate: startDate,
-    paymentMethod: normalizedMethod,
-    notes: String(notes || '').trim().slice(0, 500),
-    status: 'pending',
+  let request;
+  try {
+    request = await RenewalRequest.create({
+      gym: req.gymId,
+      member: req.member._id,
+      plan: plan._id,
+      preferredStartDate: startDate,
+      paymentMethod: normalizedMethod,
+      notes: String(notes || '').trim().slice(0, 500),
+      status: 'pending',
+    });
+  } catch (error) {
+    // The unique partial index rejects a second pending request sent at the same moment.
+    if (error.code === 11000) throw new AppError('You already have a pending renewal request', 409);
+    throw error;
+  }
+  notify({
+    gymId: req.gymId,
+    type: 'system',
+    permission: 'renewals',
+    title: `Renewal request from ${req.member.fullName}`,
+    body: `${plan.name} · review it in Renewals`,
+    link: '/app/renewals',
   });
 
   const populated = await request.populate('plan', 'name durationDays pricePkr');

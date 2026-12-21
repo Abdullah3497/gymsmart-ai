@@ -134,7 +134,14 @@ export const updateGym = asyncHandler(async (req, res) => {
     subscriptionPlan,
     notificationPrefs,
     whatsappAutoReply,
+    allowPartialActivation,
+    staffCanOverrideCheckIn,
   } = req.body;
+  for (const [key, value] of Object.entries({ allowPartialActivation, staffCanOverrideCheckIn })) {
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new AppError(`${key} must be true or false`, 400);
+    gym[key] = value;
+  }
   if (whatsappAutoReply !== undefined) {
     if (typeof whatsappAutoReply !== 'boolean') throw new AppError('whatsappAutoReply must be true or false', 400);
     gym.whatsappAutoReply = whatsappAutoReply;
@@ -182,7 +189,20 @@ export const updateGym = asyncHandler(async (req, res) => {
     gym.paymentMethods = normalized;
   }
   if (subscriptionPlan && req.user.role === 'owner') gym.subscriptionPlan = subscriptionPlan;
-  if (notificationPrefs) gym.notificationPrefs = { ...gym.notificationPrefs, ...notificationPrefs };
+  if (notificationPrefs !== undefined) {
+    const allowed = ['expiryAlerts', 'paymentAlerts', 'attendanceDigest'];
+    if (!notificationPrefs || typeof notificationPrefs !== 'object' || Array.isArray(notificationPrefs)) {
+      throw new AppError('Notification preferences are invalid', 400);
+    }
+    const next = { ...(gym.notificationPrefs?.toObject?.() || gym.notificationPrefs || {}) };
+    for (const [key, value] of Object.entries(notificationPrefs)) {
+      if (!allowed.includes(key) || typeof value !== 'boolean') {
+        throw new AppError('Notification preferences are invalid', 400);
+      }
+      next[key] = value;
+    }
+    gym.notificationPrefs = next;
+  }
   try {
     await gym.save();
   } catch (error) {

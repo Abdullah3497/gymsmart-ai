@@ -119,7 +119,7 @@ export const insights = asyncHandler(async (req, res) => {
     const start = startOfMonth(d);
     const end = endOfMonth(d);
     const [agg] = await Payment.aggregate([
-      { $match: { gym: gymId, paidAt: { $gte: start, $lte: end } } },
+      { $match: { gym: gymId, voidedAt: null, paidAt: { $gte: start, $lte: end } } },
       { $group: { _id: null, total: { $sum: '$amountPaid' } } },
     ]);
     revenueTrend.push({

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Gym, Member, Membership, Payment, FollowUp, OutboundMessage, RenewalRequest } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -5,7 +6,7 @@ import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../s
 import { logActivity } from '../services/activity.js';
 import { createMembershipForMember, expiryBuckets, syncExpiredMemberships } from '../services/membershipService.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
-import { gymDateKey } from '../utils/dates.js';
+import { gymDateKey, startOfGymDay } from '../utils/dates.js';
 import { approveFollowUp as approveFollowUpRecord, rejectFollowUp as rejectFollowUpRecord, transitionOutboundMessage } from '../services/renewalDispatch.js';
 
 export const renewalDashboard = asyncHandler(async (req, res) => {
@@ -86,7 +87,7 @@ export const generateReminder = asyncHandler(async (req, res) => {
   let prompt;
   if (type === 'payment') {
     const payments = membership
-      ? await Payment.find({ gym: req.gymId, membership: membership._id }).select('membership amountPaid')
+      ? await Payment.find({ gym: req.gymId, membership: membership._id }).select('membership amountPaid voidedAt')
       : [];
     const [balance] = membership ? buildMembershipBalances([membership], payments) : [];
     const remaining = balance?.remainingBalance ?? price;
@@ -186,32 +187,71 @@ export const rejectFollowUp = asyncHandler(async (req, res) => {
   res.json(await followUp.populate('member', 'fullName memberCode phone'));
 });
 
-export const approveRenewalRequest = asyncHandler(async (req, res) => {
-  const request = await RenewalRequest.findOne({ _id: req.params.id, gym: req.gymId });
-  if (!request) throw new AppError('Renewal request not found', 404);
-  if (request.status !== 'pending') {
-    throw new AppError(`Renewal request is already ${request.status}`, 409);
-  }
-
-  const member = await Member.findOne({ _id: request.member, gym: req.gymId });
-  if (!member || member.membershipStatus === 'archived') {
-    throw new AppError('Member is archived or not found', 409);
-  }
-
-  const gym = await Gym.findById(req.gymId).select('paymentMethods');
-  const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : PAYMENT_METHODS;
-  const { amountPaid = 0, method, startDate, reviewNotes = '' } = req.body || {};
-  const chosenMethod = method || request.paymentMethod || 'cash';
-
-  const result = await createMembershipForMember({
-    gymId: req.gymId,
-    member,
-    planId: request.plan,
-    startDate: startDate || request.preferredStartDate || new Date(),
-    amountPaid: Number(amountPaid) || 0,
-    method: chosenMethod,
-    allowedMethods,
+// The member's preferred start date, if it does not overlap their open memberships.
+async function preferredStartIfFree(gymId, memberId, preferred) {
+  if (!preferred) return undefined;
+  const overlap = await Membership.exists({
+    gym: gymId,
+    member: memberId,
+    status: { $in: ['active', 'scheduled', 'pending_payment'] },
+    endDate: { $gt: preferred },
   });
+  return overlap ? undefined : preferred;
+}
+
+export const approveRenewalRequest = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new AppError('Renewal request not found', 404);
+  // Atomically claim the request: of two simultaneous approvals only one gets past this point.
+  const request = await RenewalRequest.findOneAndUpdate(
+    { _id: req.params.id, gym: req.gymId, status: 'pending' },
+    { $set: { status: 'processing' } },
+    { returnDocument: 'after' }
+  );
+  if (!request) {
+    const existing = await RenewalRequest.findOne({ _id: req.params.id, gym: req.gymId }).select('status');
+    if (!existing) throw new AppError('Renewal request not found', 404);
+    throw new AppError(`Renewal request is already ${existing.status}`, 409);
+  }
+  const release = () =>
+    RenewalRequest.updateOne({ _id: request._id, gym: req.gymId, status: 'processing' }, { $set: { status: 'pending' } });
+
+  let result;
+  let member;
+  try {
+    member = await Member.findOne({ _id: request.member, gym: req.gymId });
+    if (!member || member.membershipStatus === 'archived') {
+      throw new AppError('Member is archived or not found', 409);
+    }
+
+    const gym = await Gym.findById(req.gymId).select('paymentMethods');
+    const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : PAYMENT_METHODS;
+    const body = req.body || {};
+    const chosenMethod = body.method || request.paymentMethod || 'cash';
+    // The member's preferred date is used only when it does not cut into the current membership.
+    const today = startOfGymDay();
+    const preferred = request.preferredStartDate && request.preferredStartDate > today ? request.preferredStartDate : undefined;
+
+    result = await createMembershipForMember({
+      gymId: req.gymId,
+      member,
+      planId: request.plan,
+      startDate: body.startDate || (await preferredStartIfFree(req.gymId, member._id, preferred)),
+      amountPaid: Number(body.amountPaid) || 0,
+      method: chosenMethod,
+      allowedMethods,
+      actor: req.user,
+      complimentary: body.complimentary === true,
+      complimentaryReason: body.complimentaryReason,
+      discountPkr: body.discountPkr,
+      discountReason: body.discountReason,
+      activateOnCredit: body.activateOnCredit === true,
+      creditReason: body.creditReason,
+    });
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  const reviewNotes = req.body?.reviewNotes || '';
 
   request.status = 'approved';
   request.reviewedBy = req.user._id;

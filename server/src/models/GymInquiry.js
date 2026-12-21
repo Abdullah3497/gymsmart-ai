@@ -14,6 +14,9 @@ const gymInquirySchema = new mongoose.Schema(
       default: 'new',
       index: true,
     },
+    followUpDate: { type: Date, default: null },
+    notes: { type: String, trim: true, default: '', maxlength: 1000 },
+    convertedMember: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', default: null },
   },
   { timestamps: true }
 );

@@ -460,7 +460,9 @@ test('membership plans can be created, listed, and updated', async () => {
 
 test('attendance supports check-in, duplicate rejection, check-out, and retrieval', async () => {
   const owner = await registerOwner();
-  const member = await createMember(owner.token);
+  const plan = await createPlan(owner.token);
+  // Only members with a paid, active membership can check in.
+  const member = await createMember(owner.token, { planId: plan._id, amountPaid: plan.pricePkr, method: 'cash' });
 
   const checkIn = await request('/attendance/check-in', {
     method: 'POST',
@@ -489,7 +491,7 @@ test('attendance supports check-in, duplicate rejection, check-out, and retrieva
   assert.equal(list.data.total, 1);
   assert.equal(list.data.items[0]._id, checkIn.data._id);
 
-  const qrMember = await createMember(owner.token, { fullName: 'QR Attendance Member' });
+  const qrMember = await createMember(owner.token, { fullName: 'QR Attendance Member', planId: plan._id, amountPaid: plan.pricePkr, method: 'cash' });
   const qrCheckIn = await request('/attendance/check-in', {
     method: 'POST',
     token: owner.token,
@@ -2130,16 +2132,22 @@ test('renewal sync repairs a partially updated expired membership and keeps arch
   const expired = await createMember(owner.token, {
     fullName: 'Status Recovery Member',
     planId: plan._id,
+    amountPaid: plan.pricePkr,
+    method: 'cash',
     membershipStartDate: gymDateKey(addGymDays(new Date(), -31)),
   });
   const archived = await createMember(owner.token, {
     fullName: 'Archived Expired Member',
     planId: plan._id,
+    amountPaid: plan.pricePkr,
+    method: 'cash',
     membershipStartDate: gymDateKey(addGymDays(new Date(), -31)),
   });
   const active = await createMember(owner.token, {
     fullName: 'Stale Expiry Cache Member',
     planId: plan._id,
+    amountPaid: plan.pricePkr,
+    method: 'cash',
     membershipStartDate: gymDateKey(new Date()),
   });
   const orphaned = await createMember(owner.token, { fullName: 'Missing Membership Member' });
@@ -2852,10 +2860,11 @@ test('renewing a member records "renewed" as the outcome of their open renewal r
   assert.equal(backdated.response.status, 200);
   assert.equal((await FollowUp.findById(delivered._id)).outcome, 'pending');
 
+  // A paid renewal is a renewal (an unpaid one stays pending payment and is not counted).
   const renewed = await request(`/members/${member._id}/renew`, {
     method: 'POST',
     token: owner.token,
-    body: { planId: plan._id, amountPaid: 0, method: 'cash' },
+    body: { planId: plan._id, amountPaid: plan.pricePkr, method: 'cash' },
   });
   assert.equal(renewed.response.status, 200);
   assert.equal((await FollowUp.findById(delivered._id)).outcome, 'renewed');

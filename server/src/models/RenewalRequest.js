@@ -10,7 +10,7 @@ const renewalRequestSchema = new mongoose.Schema(
     notes: { type: String, trim: true, default: '', maxlength: 500 },
     status: {
       type: String,
-      enum: ['pending', 'approved', 'rejected'],
+      enum: ['pending', 'processing', 'approved', 'rejected'],
       default: 'pending',
       index: true,
     },
@@ -24,5 +24,10 @@ const renewalRequestSchema = new mongoose.Schema(
 
 renewalRequestSchema.index({ gym: 1, status: 1, createdAt: -1 });
 renewalRequestSchema.index({ gym: 1, member: 1, createdAt: -1 });
+// At most one open request per member, even under concurrent submissions.
+renewalRequestSchema.index(
+  { gym: 1, member: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending' }, name: 'one_pending_request_per_member' }
+);
 
 export const RenewalRequest = mongoose.model('RenewalRequest', renewalRequestSchema);

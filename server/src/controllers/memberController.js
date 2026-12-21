@@ -21,12 +21,31 @@ import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { assertPhoneAvailable } from '../utils/memberPhone.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { logActivity } from '../services/activity.js';
-import { buildMembershipBalances, validateInitialPayment } from '../services/paymentLedger.js';
+import { buildMembershipBalances } from '../services/paymentLedger.js';
 import {
+  cancelMembership,
+  checkInEligibility,
   createMembershipForMember,
+  endFreeze,
+  freezeMembership,
   nextMemberCode,
+  refreshMemberMemberships,
+  resolveMembershipTerms,
   syncExpiredMemberships,
 } from '../services/membershipService.js';
+import { notify } from '../services/notifications.js';
+
+// Complimentary / discount / credit options for a new membership (validated in the service).
+function specialTerms(body = {}) {
+  return {
+    complimentary: body.complimentary === true,
+    complimentaryReason: body.complimentaryReason,
+    discountPkr: body.discountPkr,
+    discountReason: body.discountReason,
+    activateOnCredit: body.activateOnCredit === true,
+    creditReason: body.creditReason,
+  };
+}
 
 export const listMembers = asyncHandler(async (req, res) => {
   await syncExpiredMemberships(req.gymId);
@@ -68,7 +87,7 @@ export const listMembers = asyncHandler(async (req, res) => {
     const [memberships, payments] = await Promise.all([
       Membership.find({ gym: req.gymId, _id: { $in: membershipIds } }),
       Payment.find({ gym: req.gymId, membership: { $in: membershipIds } }).select(
-        'membership amountPaid'
+        'membership amountPaid voidedAt'
       ),
     ]);
     const balances = buildMembershipBalances(memberships, payments);
@@ -136,16 +155,18 @@ export const createMember = asyncHandler(async (req, res) => {
 
   const gym = await Gym.findById(req.gymId);
   const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : undefined;
-  const plan = planId
-    ? await MembershipPlan.findOne({ _id: planId, gym: req.gymId, isActive: true })
-    : null;
-  if (planId && !plan) throw new AppError('Active membership plan not found', 404);
-  validateInitialPayment(
-    amountPaid === undefined ? 0 : amountPaid,
-    plan?.pricePkr || 0,
-    method || 'cash',
-    allowedMethods
-  );
+  if (planId) {
+    // Validate plan, payment and any owner-only terms before creating anything.
+    await resolveMembershipTerms({
+      gymId: req.gymId,
+      planId,
+      actor: req.user,
+      amountPaid: amountPaid === undefined ? 0 : amountPaid,
+      method: method || 'cash',
+      allowedMethods,
+      ...specialTerms(req.body),
+    });
+  }
 
   await assertPhoneAvailable(req.gymId, phone);
   const memberCode = await nextMemberCode(gym);
@@ -173,6 +194,8 @@ export const createMember = asyncHandler(async (req, res) => {
       amountPaid: amountPaid === undefined ? 0 : amountPaid,
       method: method || 'cash',
       allowedMethods,
+      actor: req.user,
+      ...specialTerms(req.body),
     });
   }
 
@@ -251,9 +274,20 @@ export const archiveMember = asyncHandler(async (req, res) => {
 export const deleteMember = asyncHandler(async (req, res) => {
   const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
   if (!member) throw new AppError('Member not found', 404);
+  // Financial evidence is never destroyed: members with any payment (including voided or refunded
+  // ones) or a membership that had money on it can only be archived.
+  const [hasPayments, hasPaidMembership] = await Promise.all([
+    Payment.exists({ gym: req.gymId, member: member._id }),
+    Membership.exists({ gym: req.gymId, member: member._id, paidTotalMinor: { $gt: 0 } }),
+  ]);
+  if (hasPayments || hasPaidMembership) {
+    throw new AppError(
+      'This member has payment records and cannot be deleted. Archive the member instead; their payment history is kept.',
+      409
+    );
+  }
   await Promise.all([
     Membership.deleteMany({ gym: req.gymId, member: member._id }),
-    Payment.deleteMany({ gym: req.gymId, member: member._id }),
     Attendance.deleteMany({ gym: req.gymId, member: member._id }),
     FollowUp.deleteMany({ gym: req.gymId, member: member._id }),
     OutboundMessage.deleteMany({ gym: req.gymId, member: member._id }),
@@ -281,17 +315,25 @@ export const renewMember = asyncHandler(async (req, res) => {
 
   const gym = await Gym.findById(req.gymId).select('paymentMethods');
   const allowedMethods = gym?.paymentMethods?.length ? gym.paymentMethods : undefined;
+  // Without a start date the renewal continues from the current membership's end (no lost days).
   const result = await createMembershipForMember({
     gymId: req.gymId,
     member,
     planId,
-    startDate: startDate || new Date(),
+    startDate: startDate || undefined,
     amountPaid: amountPaid === undefined ? 0 : amountPaid,
     method: method || 'cash',
     allowedMethods,
+    actor: req.user,
+    ...specialTerms(req.body),
   });
 
-  await logActivity(req.gymId, req.user._id, 'Renewed membership', 'Member', member._id);
+  await logActivity(req.gymId, req.user._id, 'Renewed membership', 'Member', member._id, {
+    status: result.membership.status,
+    complimentary: result.membership.complimentary || undefined,
+    discountPkr: result.membership.discountPkr || undefined,
+    onCredit: result.membership.activatedOnCredit || undefined,
+  });
   res.json({ member, ...result });
 });
 
@@ -325,4 +367,64 @@ export const setPortalAccess = asyncHandler(async (req, res) => {
     portalEnabled: member.portalEnabled,
     hasPassword: Boolean(member.portalPasswordHash),
   });
+});
+
+export const cancelMemberMembership = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  const membership = await cancelMembership({
+    gymId: req.gymId,
+    membershipId: req.params.membershipId,
+    actor: req.user,
+    reason: req.body?.reason,
+  });
+  if (membership.member.toString() !== member._id.toString()) throw new AppError('Membership not found', 404);
+  await logActivity(req.gymId, req.user._id, 'Cancelled membership', 'Membership', membership._id, {
+    member: member.fullName,
+    reason: membership.cancelReason,
+  });
+  res.json(membership);
+});
+
+export const freezeMemberMembership = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member || member.membershipStatus === 'archived') throw new AppError('Member not found', 404);
+  const { startDate, endDate, reason } = req.body || {};
+  const membership = await freezeMembership({
+    gymId: req.gymId,
+    memberId: member._id,
+    startDate,
+    endDate,
+    reason,
+    actor: req.user,
+  });
+  const freeze = membership.freezes.at(-1);
+  await logActivity(req.gymId, req.user._id, 'Froze membership', 'Membership', membership._id, {
+    member: member.fullName,
+    days: freeze.days,
+    reason: freeze.reason,
+  });
+  res.status(201).json(membership);
+});
+
+export const endMemberFreeze = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  const membership = await endFreeze({
+    gymId: req.gymId,
+    memberId: member._id,
+    membershipId: req.params.membershipId,
+    freezeId: req.params.freezeId,
+  });
+  await logActivity(req.gymId, req.user._id, 'Ended membership freeze', 'Membership', membership._id, {
+    member: member.fullName,
+  });
+  res.json(membership);
+});
+
+export const memberEligibility = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
+  if (!member) throw new AppError('Member not found', 404);
+  const result = await checkInEligibility(req.gymId, member);
+  res.json({ allowed: result.allowed, status: result.status, message: result.message || '', warnings: result.warnings || [] });
 });

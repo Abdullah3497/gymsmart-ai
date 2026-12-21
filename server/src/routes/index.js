@@ -86,6 +86,10 @@ router.post('/members/:id/portal-access', requireAuth, requireWorkspaceUser, req
 router.post('/members/:id/archive', requireAuth, requireWorkspaceUser, requirePermission('members'), members.archiveMember);
 router.delete('/members/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), members.deleteMember);
 router.post('/members/:id/renew', requireAuth, requireWorkspaceUser, requirePermission('renewals'), members.renewMember);
+router.post('/members/:id/memberships/:membershipId/cancel', requireAuth, requireWorkspaceUser, requirePermission('renewals'), members.cancelMemberMembership);
+router.post('/members/:id/freeze', requireAuth, requireWorkspaceUser, requirePermission('renewals'), members.freezeMemberMembership);
+router.post('/members/:id/memberships/:membershipId/freezes/:freezeId/end', requireAuth, requireWorkspaceUser, requirePermission('renewals'), members.endMemberFreeze);
+router.get('/members/:id/eligibility', requireAuth, requireWorkspaceUser, requirePermission('attendance'), members.memberEligibility);
 
 router.get('/inquiries', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.listInquiries);
 router.patch('/inquiries/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.updateInquiryStatus);
@@ -97,6 +101,9 @@ router.get('/attendance/stats', requireAuth, requireWorkspaceUser, requirePermis
 
 router.get('/payments', requireAuth, requireWorkspaceUser, requirePermission('payments'), payments.listPayments);
 router.post('/payments', requireAuth, requireWorkspaceUser, requirePermission('payments'), payments.createPayment);
+// Voids and refunds keep the original payment; owner only.
+router.post('/payments/:id/void', requireAuth, requireWorkspaceUser, requireRole('owner'), payments.voidPaymentRecord);
+router.post('/payments/:id/refund', requireAuth, requireWorkspaceUser, requireRole('owner'), payments.refundPaymentRecord);
 router.get('/payments/outstanding', requireAuth, requireWorkspaceUser, requirePermission('payments'), payments.outstanding);
 router.get('/payments/monthly-report', requireAuth, requireWorkspaceUser, requirePermission('payments'), payments.monthlyReport);
 
