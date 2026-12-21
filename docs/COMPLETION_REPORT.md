@@ -114,3 +114,74 @@ Remaining recommendations (not changed; each is a product or architecture decisi
 
 See the README section "Production Deployment Checklist", which was updated with secrets generation, fail-fast startup,
 health check, workers, SPA rewrites and a go-live checklist.
+
+---
+
+## 9. 2026-12-22 update: business rules, finance, and UI
+
+Commits `e6edbb8`, `e9f1569`, `a8a4748` and `589f3a4` on `production-readiness` (not pushed).
+
+### Test results (all actually run)
+
+| Suite | Result |
+|---|---|
+| Backend (`npm test`, mongodb-memory-server) | 97/97 pass (21 new: `business-rules.test.js` 12, `features.test.js` 9) |
+| Local end-to-end (`npm run e2e`) | 27/27 |
+| Client (`vitest`) | 20/20 (8 new) |
+| Production build (`vite build`) | OK |
+| Browser (headless Edge + playwright-core, isolated in-memory stack, real API blocked) | 21/21 workflow steps |
+
+### Business rules now enforced
+- **Early renewal** is queued after the current period (status `scheduled`), so no days are lost. An explicit overlapping start date is refused (409).
+- **Activation policy:**
+  - Full payment activates the membership.
+  - Partial payment activates it only when *Settings → Activate memberships on partial payment* is on (the default).
+  - No payment leaves it `pending_payment` ("Awaiting payment").
+  - Complimentary, discount and credit terms need the owner and a reason.
+- **Future start dates** stay `scheduled` until the start date, then activate automatically.
+- **Deleting a member with payments** is refused. Archive keeps their history.
+- **Renewal approval** is claimed atomically. Concurrent approvals create exactly one membership and one payment. Only one pending request per member is allowed (unique index).
+- **Check-in** is blocked for expired, unpaid, frozen, not-started and archived members. The owner (or staff, if the setting allows) can override with a reason. The override is stored on the attendance record.
+- **Voids and refunds** are owner-only, need a reason, and keep the record. They are excluded from every revenue figure and recalculate the membership.
+- **Freeze** extends the end date, blocks check-in, can be ended early with unused days returned, and is capped at 180 days.
+- **Receipts** get unique per-gym numbers (`RCP-000001`).
+- **Plan validation:** name, duration (1–3650), price, description.
+- **Sessions:** changing a password (owner, staff reset or portal) signs out other sessions and keeps the current one.
+
+### Features added
+- **Daily job:** once per Pakistan day per gym, plus a manual "Run expiry check now". It:
+  - syncs statuses;
+  - drafts 3- and 7-day reminders, deduplicated, which still need approval (nothing is sent automatically);
+  - creates in-app notifications that follow the notification preferences.
+- **Notification bell** with per-user read state, scoped by permission.
+- **Finance & Reports page:** membership vs POS revenue, cash/bank/digital, refunds, expenses by category, net, a daily chart, and outstanding balances.
+- **CSV exports** for members, payments, attendance and finance. Each checks permissions, is isolated per gym and neutralises spreadsheet formulas.
+- **Expenses:** add, and owner void with a reason.
+- **Leads:** follow-up date, notes, an overdue banner, and a one-click convert to member (atomic; duplicate phone numbers refused).
+- **Insights:**
+  - calculated retention lists: inactive 7/14+ days, expiring, lapsed, unpaid;
+  - rule-based next steps;
+  - Gemini recommendations, clearly labelled and kept separate.
+- **AI assistant tools:** member search (name, code or phone; needs members permission; finance fields hidden without finance permission), inactive members, expired members, finance summary.
+- **Stuck reminders:** cancel a reminder that never reached WhatsApp (status `queued`/`failed`, with no send started), with a reason. The history is kept.
+
+### Bugs found in browser testing and fixed
+- Signing in to the member portal crashed React ("Rendered fewer hooks"). Cause: an early return before a hook in `PortalLogin.jsx`.
+- All "today" defaults used the UTC date, so between 00:00 and 05:00 PKT:
+  - today's check-ins were hidden;
+  - memberships and payments were dated yesterday;
+  - portal renewal requests were refused as "in the past".
+- Dark mode made public pages unreadable.
+- The member portal received staff-only notes (discount, credit and void reasons, who recorded each item).
+
+### Data changes on the live database (approved)
+- 3 open memberships that were active with no payment were marked "activated on credit" (reason: "Active before payment rules"), so they stay active and their balance still shows as outstanding.
+- 2 reminders to GS-0005, stuck in the queue since 21 Dec and never sent, were cancelled.
+- Backup: `C:/Users/msn/gymsmart-backups/backup-2026-12-22-legacy-and-outbox.json`.
+- The dev API reloads automatically, so the daily job also ran on the live database on 22 Dec. It created 1 reminder draft (not sent) and 3 notifications.
+
+### Still open
+- **Public storefront email:** it shows the gym's contact email. Registration fills that field with the owner's login email, which the owner can change in Settings. Decide whether new gyms should start with it blank.
+- **Not live-verified:** taking a Chatwoot conversation over by staff reply.
+- **Gemini recommendations:** verified only in the "not configured" state during browser tests (no key in the isolated stack).
+- **Run in a real browser against your own data:** freeze, void and refund all passed against seeded test data only.
