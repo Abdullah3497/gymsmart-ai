@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useFavicon } from '../hooks/useFavicon.js';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -40,6 +41,7 @@ export default function PortalDashboard() {
   const [tab, setTab] = useState('overview');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  useFavicon(data?.gym?.logoUrl);
   const [profileForm, setProfileForm] = useState({
     phone: '',
     email: '',

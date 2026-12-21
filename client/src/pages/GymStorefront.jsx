@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useFavicon } from '../hooks/useFavicon.js';
 import { Link, useParams } from 'react-router-dom';
 import {
   Check,
@@ -20,6 +21,7 @@ export default function GymStorefront() {
   const { slug } = useParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  useFavicon(data?.gym?.logoUrl);
   const [error, setError] = useState('');
   const [inquiry, setInquiry] = useState({
     name: '',

@@ -18,6 +18,7 @@ import {
   Inbox,
   ExternalLink,
 } from 'lucide-react';
+import { useFavicon } from '../hooks/useFavicon.js';
 import { Suspense, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
@@ -39,6 +40,7 @@ const links = [
 
 export default function AppLayout() {
   const { user, gym, logout, can } = useAuth();
+  useFavicon(gym?.logoUrl);
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
