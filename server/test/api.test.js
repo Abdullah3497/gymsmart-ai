@@ -1391,6 +1391,91 @@ test('WAHA Core single-gym mode: only the bound gym uses the default session, ou
   }
 });
 
+test('inbound WAHA messages from privacy linked IDs (@lid) are resolved to the member phone through WAHA', async () => {
+  const lookups = [];
+  let failLookups = false;
+  const waha = await startWahaMock(async (req, res) => {
+    lookups.push({ url: req.url, apiKey: req.headers['x-api-key'] });
+    if (failLookups) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    if (req.url.endsWith(encodeURIComponent('111222333444555@lid'))) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ lid: '111222333444555@lid', pn: '923001112233@c.us' }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  const restoreWaha = setWahaConfig({ url: waha.url });
+  const previousGymBinding = process.env.WAHA_SESSION_GYM_ID;
+  delete process.env.WAHA_SESSION_GYM_ID;
+
+  try {
+    const owner = await registerOwner('LID Gym Owner');
+    const { draft } = await createApprovedOutbox(owner, '0300-1112233');
+    const session = `gymsmart-${owner.gym._id}`;
+    const headers = { 'X-WAHA-Webhook-Secret': process.env.WAHA_WEBHOOK_SECRET };
+    const inbound = (from, id) => ({
+      event: 'message',
+      session,
+      payload: {
+        from,
+        fromMe: false,
+        id: { _serialized: `false_${from}_${id}` },
+        body: 'Reply from a linked-ID sender',
+        timestamp: Math.floor(Date.now() / 1000),
+      },
+    });
+
+    const mapped = await request('/integrations/waha/webhook', {
+      method: 'POST',
+      body: inbound('111222333444555@lid', 'lid-1'),
+      extraHeaders: headers,
+    });
+    assert.equal(mapped.response.status, 200);
+    assert.equal(mapped.data.queued, true);
+    assert.equal(lookups.length, 1);
+    assert.equal(lookups[0].url, `/api/${session}/lids/${encodeURIComponent('111222333444555@lid')}`);
+    assert.equal(lookups[0].apiKey, process.env.WAHA_API_KEY);
+    const stored = await ChatwootMessage.findOne({ providerMessageId: 'false_111222333444555@lid_lid-1' });
+    assert.equal(stored.member.toString(), draft.member.toString());
+    assert.ok(await ChatwootInboundSyncJob.findOne({ message: stored._id }));
+
+    const unknown = await request('/integrations/waha/webhook', {
+      method: 'POST',
+      body: inbound('999888777666555@lid', 'lid-2'),
+      extraHeaders: headers,
+    });
+    assert.equal(unknown.response.status, 200);
+    assert.equal(unknown.data.ignored, true);
+
+    const group = await request('/integrations/waha/webhook', {
+      method: 'POST',
+      body: inbound('120363000000000000@g.us', 'grp-1'),
+      extraHeaders: headers,
+    });
+    assert.equal(group.data.ignored, true);
+    assert.equal(lookups.length, 2, 'group messages never trigger a WAHA lookup');
+
+    failLookups = true;
+    const outage = await request('/integrations/waha/webhook', {
+      method: 'POST',
+      body: inbound('111222333444555@lid', 'lid-3'),
+      extraHeaders: headers,
+    });
+    assert.equal(outage.response.status, 503, 'WAHA lookup failure returns 503 so WAHA retries the webhook');
+    assert.equal(await ChatwootMessage.countDocuments({ providerMessageId: 'false_111222333444555@lid_lid-3' }), 0);
+  } finally {
+    if (previousGymBinding === undefined) delete process.env.WAHA_SESSION_GYM_ID;
+    else process.env.WAHA_SESSION_GYM_ID = previousGymBinding;
+    restoreWaha();
+    await waha.close();
+  }
+});
+
 test('unapproved and cross-gym n8n dispatches are rejected before reaching WAHA', async () => {
   const restoreN8n = setN8nConfig();
   let requests = 0;

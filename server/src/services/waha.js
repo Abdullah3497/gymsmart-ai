@@ -115,6 +115,50 @@ function logEvent(level, event, details) {
   else console.info(entry);
 }
 
+/**
+ * WhatsApp increasingly identifies senders by a privacy "linked ID" (`<digits>@lid`) instead of
+ * their phone number. Ask WAHA for the phone number behind a LID so inbound messages can still be
+ * matched to a member. Returns a normalized `923…@c.us` chat ID, or null when WAHA has no mapping
+ * or the number is not a Pakistani mobile. Network failures throw a 503 so WAHA retries the webhook.
+ */
+export async function resolveWahaLidToPhone({ session, lid, fetchImpl = fetch }) {
+  if (typeof lid !== 'string' || !/^\d{5,30}@lid$/i.test(lid)) return null;
+  const config = getWahaConfig(session);
+  const url = new URL(
+    `/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(lid)}`,
+    config.url
+  );
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.timeout);
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'error',
+      headers: { Accept: 'application/json', 'X-Api-Key': config.apiKey },
+      signal: controller.signal,
+    });
+  } catch {
+    logEvent('warn', 'waha_lid_lookup_failed', { errorCode: 'network_error' });
+    throw new AppError('WAHA contact lookup failed', 503);
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    logEvent('warn', 'waha_lid_lookup_failed', { errorCode: `http_${response.status}` });
+    throw new AppError('WAHA contact lookup failed', 503);
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    return null;
+  }
+  const pn = typeof data?.pn === 'string' ? data.pn : '';
+  return normalizePakistaniWhatsAppNumber(pn.replace(/@(c\.us|s\.whatsapp\.net)$/i, ''));
+}
+
 async function postWahaText({ config, chatId, text, fetchImpl }) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.timeout);

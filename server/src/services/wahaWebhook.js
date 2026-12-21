@@ -2,7 +2,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { ChatwootInboundSyncJob, ChatwootMessage, Gym, Member, OutboundMessage } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { transitionOutboundMessage } from './renewalDispatch.js';
-import { normalizePakistaniWhatsAppNumber, wahaSessionForGym, wahaSingleGymBinding } from './waha.js';
+import {
+  normalizePakistaniWhatsAppNumber,
+  resolveWahaLidToPhone,
+  wahaSessionForGym,
+  wahaSingleGymBinding,
+} from './waha.js';
 
 function objectValue(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -76,7 +81,7 @@ async function ensureInboundJob(message) {
   );
 }
 
-export async function processWahaWebhook(req) {
+export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
   verifyWebhookSecret(req);
   const body = objectValue(req.body);
   const event = typeof body.event === 'string' ? body.event : '';
@@ -134,11 +139,7 @@ export async function processWahaWebhook(req) {
 
   if (payload.fromMe === true || payload.from_me === true) return { ok: true, ignored: true };
   const from = typeof payload.from === 'string' ? payload.from : payload.chatId;
-  const chatId =
-    typeof from === 'string'
-      ? normalizePakistaniWhatsAppNumber(from.replace(/@c\.us$/i, ''))
-      : null;
-  if (!chatId || /@(g\.us|broadcast)$/i.test(String(from))) {
+  if (typeof from !== 'string' || /@(g\.us|broadcast|newsletter)$/i.test(from)) {
     return { ok: true, ignored: true };
   }
 
@@ -150,6 +151,14 @@ export async function processWahaWebhook(req) {
         ? payload.text.body
         : '';
   if (!id || !content || content.length > 10000) {
+    return { ok: true, ignored: true };
+  }
+
+  // Senders may be identified by a privacy linked ID (`<digits>@lid`); ask WAHA for the phone number.
+  const chatId = /@lid$/i.test(from)
+    ? await resolveWahaLidToPhone({ session, lid: from, fetchImpl })
+    : normalizePakistaniWhatsAppNumber(from.replace(/@c\.us$/i, ''));
+  if (!chatId) {
     return { ok: true, ignored: true };
   }
 

@@ -57,7 +57,7 @@ For every gym session, add a WAHA webhook pointing to `https://<gymsmart-host>/a
 X-WAHA-Webhook-Secret: <the WAHA_WEBHOOK_SECRET value>
 ```
 
-WAHA's `session` value must be exactly `gymsmart-<gym ObjectId>` (or, in single-gym mode, exactly `WAHA_SESSION`). GymSmart rejects unknown sessions, verifies the secret using a constant-time comparison, ignores messages sent by the gym itself and unsupported/group messages, then resolves the sender only among members of that session's gym. Ambiguous or unmatched phone numbers are ignored. Text messages are durably queued for the matching gym's dedicated Chatwoot account; the webhook does not send a WhatsApp reply. Media without text captions is not synchronized.
+WAHA's `session` value must be exactly `gymsmart-<gym ObjectId>` (or, in single-gym mode, exactly `WAHA_SESSION`). GymSmart rejects unknown sessions, verifies the secret using a constant-time comparison, ignores messages sent by the gym itself and unsupported/group messages, then resolves the sender only among members of that session's gym. Senders that WhatsApp identifies by a privacy linked ID (`<digits>@lid`) are resolved to their phone number with WAHA's `GET /api/<session>/lids/<lid>`; if WAHA has no mapping the message is ignored, and if the lookup fails GymSmart answers 503 so WAHA retries. Ambiguous or unmatched phone numbers are ignored. Text messages are durably queued for the matching gym's dedicated Chatwoot account; the webhook does not send a WhatsApp reply. Media without text captions is not synchronized.
 
 Keep the WAHA API on a private network. The webhook secret is shared by the GymSmart WAHA webhook receiver; anyone who can read the WAHA webhook configuration can forge inbound events, so restrict WAHA dashboard and host access.
 
