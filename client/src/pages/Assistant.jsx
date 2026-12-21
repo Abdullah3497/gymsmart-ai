@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import api from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -51,6 +52,30 @@ export default function Assistant() {
     }
   }
 
+  async function deleteConversation(conversation) {
+    if (!window.confirm(`Delete the chat "${conversation.title}"? This cannot be undone.`)) return;
+    try {
+      await api.delete(`/ai/conversations/${conversation._id}`);
+      setConversations((list) => list.filter((c) => c._id !== conversation._id));
+      if (current?._id === conversation._id) setCurrent(null);
+      toast.success('Chat deleted');
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not delete chat');
+    }
+  }
+
+  async function clearConversations() {
+    if (!window.confirm('Delete all of your previous assistant chats? This cannot be undone.')) return;
+    try {
+      const { data } = await api.delete('/ai/conversations');
+      setConversations([]);
+      setCurrent(null);
+      toast.success(`${data.deleted} chat${data.deleted === 1 ? '' : 's'} deleted`);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not delete chats');
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -69,10 +94,15 @@ export default function Assistant() {
           </Button>
           <ul className="space-y-1 text-sm">
             {conversations.map((c) => (
-              <li key={c._id}>
+              <li
+                key={c._id}
+                className={`group flex items-center gap-1 rounded-lg ${
+                  current?._id === c._id ? 'bg-slate-100 dark:bg-slate-800' : ''
+                }`}
+              >
                 <button
                   type="button"
-                  className="w-full rounded-lg px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="min-w-0 flex-1 truncate rounded-lg px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
                   onClick={async () => {
                     const { data } = await api.get(`/ai/conversations/${c._id}`);
                     setCurrent(data);
@@ -80,9 +110,27 @@ export default function Assistant() {
                 >
                   {c.title}
                 </button>
+                <button
+                  type="button"
+                  aria-label={`Delete chat ${c.title}`}
+                  title="Delete chat"
+                  className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+                  onClick={() => deleteConversation(c)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </li>
             ))}
           </ul>
+          {conversations.length > 0 && (
+            <button
+              type="button"
+              className="mt-3 w-full rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950"
+              onClick={clearConversations}
+            >
+              Clear all chats
+            </button>
+          )}
         </Card>
         <Card className="flex min-h-[480px] flex-col">
           <div className="flex-1 space-y-3 overflow-y-auto p-4">

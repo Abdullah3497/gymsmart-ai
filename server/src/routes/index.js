@@ -192,6 +192,8 @@ router.get('/ai/tools', requireAuth, requireWorkspaceUser, requirePermission('ai
 router.post('/ai/chat', requireAuth, requireWorkspaceUser, requirePermission('ai'), ai.chat);
 router.get('/ai/conversations', requireAuth, requireWorkspaceUser, requirePermission('ai'), ai.listConversations);
 router.get('/ai/conversations/:id', requireAuth, requireWorkspaceUser, requirePermission('ai'), ai.getConversation);
+router.delete('/ai/conversations/:id', requireAuth, requireWorkspaceUser, requirePermission('ai'), ai.deleteConversation);
+router.delete('/ai/conversations', requireAuth, requireWorkspaceUser, requirePermission('ai'), ai.clearConversations);
 router.get('/ai/insights', requireAuth, requireWorkspaceUser, requirePermission('reports'), ai.insights);
 
 export default router;

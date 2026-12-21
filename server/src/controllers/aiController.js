@@ -88,6 +88,22 @@ export const getConversation = asyncHandler(async (req, res) => {
   res.json(item);
 });
 
+// Users can delete their own assistant chats; another user's chats are never visible or deletable.
+export const deleteConversation = asyncHandler(async (req, res) => {
+  const result = await AIConversation.deleteOne({
+    _id: req.params.id,
+    gym: req.gymId,
+    user: req.user._id,
+  });
+  if (!result.deletedCount) throw new AppError('Conversation not found', 404);
+  res.json({ ok: true, deleted: 1 });
+});
+
+export const clearConversations = asyncHandler(async (req, res) => {
+  const result = await AIConversation.deleteMany({ gym: req.gymId, user: req.user._id });
+  res.json({ ok: true, deleted: result.deletedCount });
+});
+
 export const insights = asyncHandler(async (req, res) => {
   await syncExpiredMemberships(req.gymId);
   const gymId = req.gymId;

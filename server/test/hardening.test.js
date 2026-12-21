@@ -413,3 +413,39 @@ test('each member of a gym must have a unique phone number in any format; other 
   const otherGym = await request('/members', { method: 'POST', token: otherToken, body: { fullName: 'Elsewhere', phone: '0342-1234567' } });
   assert.equal(otherGym.response.status, 201);
 });
+
+test('assistant chats can be deleted one at a time or all at once, only by their own user', async () => {
+  const { AIConversation } = await import('../src/models/index.js');
+  const ownerToken = await registerOwner();
+  const staffToken = await createStaff(ownerToken, { ai: true });
+  const ownerMe = await request('/auth/me', { token: ownerToken });
+  const staffMe = await request('/auth/me', { token: staffToken });
+  const gym = ownerMe.data.gym._id;
+  const make = (user, title) =>
+    AIConversation.create({ gym, user, title, messages: [{ role: 'user', content: title }] });
+  const [ownerA, ownerB, ownerC] = await Promise.all([
+    make(ownerMe.data.user._id, 'Owner A'),
+    make(ownerMe.data.user._id, 'Owner B'),
+    make(ownerMe.data.user._id, 'Owner C'),
+  ]);
+  const staffChat = await make(staffMe.data.user._id, 'Staff chat');
+
+  // Another user's chat is invisible: 404, and it still exists.
+  const foreign = await request(`/ai/conversations/${ownerA._id}`, { method: 'DELETE', token: staffToken });
+  assert.equal(foreign.response.status, 404);
+  assert.ok(await AIConversation.findById(ownerA._id));
+
+  const one = await request(`/ai/conversations/${ownerA._id}`, { method: 'DELETE', token: ownerToken });
+  assert.equal(one.response.status, 200);
+  assert.equal(await AIConversation.findById(ownerA._id), null);
+  const again = await request(`/ai/conversations/${ownerA._id}`, { method: 'DELETE', token: ownerToken });
+  assert.equal(again.response.status, 404);
+
+  const cleared = await request('/ai/conversations', { method: 'DELETE', token: ownerToken });
+  assert.equal(cleared.response.status, 200);
+  assert.equal(cleared.data.deleted, 2);
+  assert.equal(await AIConversation.countDocuments({ _id: { $in: [ownerB._id, ownerC._id] } }), 0);
+  assert.ok(await AIConversation.findById(staffChat._id), "clearing never touches another user's chats");
+  const list = await request('/ai/conversations', { token: ownerToken });
+  assert.deepEqual(list.data, []);
+});
