@@ -916,6 +916,8 @@ export async function processChatwootWebhook(req) {
           accountId: verified.accountId,
           externalId,
           content: message.content,
+          // Keep the original WhatsApp time for messages GymSmart already stored.
+          sentAt: eventTime(message.created_at),
         },
         $set: {
           conversationId,
@@ -925,7 +927,6 @@ export async function processChatwootWebhook(req) {
           private: message.private === true,
           syncStatus: 'synced',
           lastError: '',
-          sentAt: eventTime(message.created_at),
         },
       },
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
@@ -1060,32 +1061,52 @@ export async function deliverStaffReply({ gymId, member, storedMessage, conversa
   }
 }
 
-async function markAutoReply(messageId, gymId, status, reason) {
-  await ChatwootMessage.updateOne(
-    { _id: messageId, gym: gymId, autoReplyStatus: { $in: ['', null, 'claimed'] } },
+async function markAutoReply(messageIds, gymId, status, reason) {
+  await ChatwootMessage.updateMany(
+    { _id: { $in: messageIds }, gym: gymId, autoReplyStatus: { $in: ['', null, 'claimed'] } },
     { $set: { autoReplyStatus: status } }
   );
   return reason || status;
 }
 
+// Staff take over a conversation by assigning it to an agent (or bot) in Chatwoot.
+async function conversationIsAssigned(config, conversationId, fetchImpl) {
+  const result = await chatwootRequest(
+    config,
+    accountPath(config, `/conversations/${encodeURIComponent(conversationId)}`),
+    { fetchImpl }
+  );
+  const conversation = responseObject(result);
+  const meta = objectValue(conversation.meta);
+  return Boolean(
+    objectValue(meta.assignee).id ||
+      meta.assignee_type ||
+      conversation.assignee_id ||
+      objectValue(conversation.assignee).id
+  );
+}
+
 /**
- * AI auto-reply to a member's WhatsApp message that has just been synced to Chatwoot. Only runs when
- * the gym owner enabled it, and stays quiet when staff are handling the conversation, the message
- * is stale, or the member already got several AI replies this hour. Returns a short status string.
+ * AI auto-reply to a member's unanswered WhatsApp messages (already synced to Chatwoot), answered
+ * together in one reply. Only runs when the gym owner enabled it. Stays quiet when the conversation
+ * is assigned to an agent in Chatwoot (staff took over), staff replied recently, the member already
+ * got several AI replies this hour, or the member is unavailable. Returns a short status string.
  */
-export async function maybeAutoReply({ config, gymId, memberId, inbound, conversationId, fetchImpl = fetch, now = new Date() }) {
+export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fetch, now = new Date() }) {
+  const ids = messages.map((message) => message._id);
   const gym = await Gym.findById(gymId).select(
     'name phone whatsappNumber address city openingHours paymentMethods whatsappAutoReply'
   );
   if (!gym?.whatsappAutoReply || !isGeminiConfigured()) return 'disabled';
-  if (inbound.autoReplyStatus) return 'duplicate';
+  const config = await getApiConfig(gymId);
+  if (!config) return 'disabled';
+  const latest = messages[messages.length - 1];
+  const conversationId = String(latest.conversationId || '');
+  if (!/^\d+$/.test(conversationId)) return 'waiting';
 
   const member = await Member.findOne({ _id: memberId, gym: gymId }).populate('currentPlan', 'name');
   if (!member || member.membershipStatus === 'archived') {
-    return markAutoReply(inbound._id, gymId, 'skipped', 'member_unavailable');
-  }
-  if (now.getTime() - new Date(inbound.sentAt).getTime() > AUTO_REPLY_LIMITS.staleMessageMs) {
-    return markAutoReply(inbound._id, gymId, 'skipped', 'stale');
+    return markAutoReply(ids, gymId, 'skipped', 'member_unavailable');
   }
   const staffActive = await ChatwootMessage.exists({
     gym: gymId,
@@ -1095,7 +1116,7 @@ export async function maybeAutoReply({ config, gymId, memberId, inbound, convers
     aiGenerated: { $ne: true },
     sentAt: { $gte: new Date(now.getTime() - AUTO_REPLY_LIMITS.staffActiveMs) },
   });
-  if (staffActive) return markAutoReply(inbound._id, gymId, 'skipped', 'staff_active');
+  if (staffActive) return markAutoReply(ids, gymId, 'skipped', 'staff_active');
   const recentAiReplies = await ChatwootMessage.countDocuments({
     gym: gymId,
     member: member._id,
@@ -1103,18 +1124,35 @@ export async function maybeAutoReply({ config, gymId, memberId, inbound, convers
     sentAt: { $gte: new Date(now.getTime() - 60 * 60 * 1000) },
   });
   if (recentAiReplies >= AUTO_REPLY_LIMITS.maxRepliesPerHour) {
-    return markAutoReply(inbound._id, gymId, 'skipped', 'rate_limited');
+    return markAutoReply(ids, gymId, 'skipped', 'rate_limited');
+  }
+  try {
+    if (await conversationIsAssigned(config, conversationId, fetchImpl)) {
+      return markAutoReply(ids, gymId, 'skipped', 'assigned_to_staff');
+    }
+  } catch (error) {
+    // Unknown assignment: do not answer now; the messages are retried next cycle until they go stale.
+    logEvent('error', 'whatsapp_auto_reply_assignment_check_failed', {
+      gymId: gymId.toString(),
+      errorCode: chatwootErrorCode(error),
+    });
+    return 'retry_later';
   }
 
-  const claimed = await ChatwootMessage.findOneAndUpdate(
-    { _id: inbound._id, gym: gymId, autoReplyStatus: { $in: ['', null] } },
-    { $set: { autoReplyStatus: 'claimed' } },
-    { returnDocument: 'after' }
-  );
-  if (!claimed) return 'duplicate';
+  const claimed = [];
+  for (const message of messages) {
+    const doc = await ChatwootMessage.findOneAndUpdate(
+      { _id: message._id, gym: gymId, autoReplyStatus: { $in: ['', null] } },
+      { $set: { autoReplyStatus: 'claimed' } },
+      { returnDocument: 'after' }
+    );
+    if (doc) claimed.push(doc);
+  }
+  if (!claimed.length) return 'duplicate';
+  const claimedIds = claimed.map((message) => message._id);
 
   const [history, plans] = await Promise.all([
-    ChatwootMessage.find({ gym: gymId, member: member._id, private: false, _id: { $ne: claimed._id } })
+    ChatwootMessage.find({ gym: gymId, member: member._id, private: false, _id: { $nin: claimedIds } })
       .sort({ sentAt: -1 })
       .limit(AUTO_REPLY_LIMITS.historyMessages)
       .select('direction content')
@@ -1124,15 +1162,21 @@ export async function maybeAutoReply({ config, gymId, memberId, inbound, convers
 
   let draft;
   try {
-    draft = await draftAutoReply({ gym, plans, member, history: history.reverse(), message: claimed.content });
+    draft = await draftAutoReply({
+      gym,
+      plans,
+      member,
+      history: history.reverse(),
+      messages: claimed.map((message) => message.content),
+    });
   } catch (error) {
     logEvent('error', 'whatsapp_auto_reply_ai_failed', {
       gymId: gymId.toString(),
       errorCode: error?.code || 'gemini_error',
     });
-    return markAutoReply(claimed._id, gymId, 'failed', 'ai_unavailable');
+    return markAutoReply(claimedIds, gymId, 'failed', 'ai_unavailable');
   }
-  if (!draft) return markAutoReply(claimed._id, gymId, 'skipped', 'no_reply');
+  if (!draft) return markAutoReply(claimedIds, gymId, 'skipped', 'no_reply');
 
   let providerMessageId = '';
   try {
@@ -1141,15 +1185,16 @@ export async function maybeAutoReply({ config, gymId, memberId, inbound, convers
     const errorCode = whatsappErrorCode(error);
     logEvent('error', 'whatsapp_auto_reply_send_failed', { gymId: gymId.toString(), errorCode });
     await postPrivateNote(gymId, conversationId, `AI auto-reply could not be sent to WhatsApp (${errorCode}). Please reply to the member.`, fetchImpl);
-    return markAutoReply(claimed._id, gymId, 'failed', 'send_failed');
+    return markAutoReply(claimedIds, gymId, 'failed', 'send_failed');
   }
 
-  const externalId = `gymsmart-ai:${gymId}:${claimed.providerMessageId || claimed._id}`;
+  const lastClaimed = claimed[claimed.length - 1];
+  const externalId = `gymsmart-ai:${gymId}:${lastClaimed.providerMessageId || lastClaimed._id}`;
   const reply = await ChatwootMessage.create({
     gym: gymId,
     member: member._id,
     accountId: config.accountId,
-    conversationId: String(conversationId),
+    conversationId,
     externalId,
     providerMessageId,
     direction: 'outgoing',
@@ -1201,9 +1246,62 @@ export async function maybeAutoReply({ config, gymId, memberId, inbound, convers
   logEvent('info', 'whatsapp_auto_reply_sent', {
     gymId: gymId.toString(),
     memberId: member._id.toString(),
+    combinedMessages: claimed.length,
     handoff: draft.handoff,
   });
-  return markAutoReply(claimed._id, gymId, 'sent', draft.handoff ? 'sent_handoff' : 'sent');
+  return markAutoReply(claimedIds, gymId, 'sent', draft.handoff ? 'sent_handoff' : 'sent');
+}
+
+/**
+ * Worker step: answer members whose unanswered WhatsApp messages have gone quiet for the quiet
+ * period, combining quick back-to-back messages into one reply. Messages older than the stale
+ * limit (by their WhatsApp time) are never answered.
+ */
+export async function processPendingAutoReplies({ fetchImpl = fetch, now = new Date() } = {}) {
+  if (!isGeminiConfigured()) return { members: 0 };
+  const gyms = await Gym.find({ whatsappAutoReply: true }).select('_id').lean();
+  if (!gyms.length) return { members: 0 };
+  const pending = await ChatwootMessage.find({
+    gym: { $in: gyms.map((gym) => gym._id) },
+    direction: 'incoming',
+    private: false,
+    autoReplyStatus: { $in: ['', null] },
+    createdAt: { $gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) },
+  })
+    .sort({ createdAt: 1 })
+    .limit(500)
+    .lean();
+
+  const groups = new Map();
+  for (const message of pending) {
+    const key = `${message.gym}:${message.member}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(message);
+  }
+
+  let handled = 0;
+  for (const group of groups.values()) {
+    const { gym: gymId, member: memberId } = group[0];
+    const stale = group.filter((m) => now.getTime() - new Date(m.sentAt).getTime() > AUTO_REPLY_LIMITS.staleMessageMs);
+    if (stale.length) await markAutoReply(stale.map((m) => m._id), gymId, 'skipped', 'stale');
+    const fresh = group.filter((m) => !stale.includes(m));
+    if (!fresh.length) continue;
+    // Wait until every message has reached Chatwoot and the member has been quiet for a moment.
+    const newest = Math.max(...fresh.map((m) => new Date(m.createdAt).getTime()));
+    if (fresh.some((m) => m.syncStatus !== 'synced') || now.getTime() - newest < AUTO_REPLY_LIMITS.quietPeriodMs) {
+      continue;
+    }
+    try {
+      await maybeAutoReply({ gymId, memberId, messages: fresh, fetchImpl, now });
+      handled += 1;
+    } catch (error) {
+      logEvent('error', 'whatsapp_auto_reply_failed', {
+        gymId: gymId.toString(),
+        errorCode: error?.code || 'auto_reply_error',
+      });
+    }
+  }
+  return { members: handled };
 }
 
 async function processOutboundJob(candidate, { config, fetchImpl, now }) {
@@ -1430,22 +1528,7 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
       providerMessageId: claimed.providerMessageId,
       attempt: claimed.attemptCount,
     });
-    try {
-      await maybeAutoReply({
-        config,
-        gymId: claimed.gym,
-        memberId: member._id,
-        inbound: updatedLocalMessage,
-        conversationId: conversation.conversationId,
-        fetchImpl,
-      });
-    } catch (error) {
-      // An auto-reply problem never fails the member's message sync.
-      logEvent('error', 'whatsapp_auto_reply_failed', {
-        gymId: claimed.gym.toString(),
-        errorCode: error?.code || 'auto_reply_error',
-      });
-    }
+    // The AI auto-reply (if enabled) runs later in the cycle, once the member has stopped typing.
     return true;
   } catch (error) {
     const errorCode = chatwootErrorCode(error);
@@ -1605,6 +1688,11 @@ export async function processPendingChatwootSync({ fetchImpl = fetch, now = new 
       if (config && (await processInboundJob(candidate, { config, fetchImpl, now }))) {
         completed += 1;
       }
+    }
+    try {
+      await processPendingAutoReplies({ fetchImpl, now });
+    } catch (error) {
+      logEvent('error', 'whatsapp_auto_reply_cycle_failed', { errorCode: error?.code || 'auto_reply_error' });
     }
     return {
       attempted: candidates.length + inboundCandidates.length + retryableContacts.length,

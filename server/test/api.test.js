@@ -2967,11 +2967,13 @@ test('staff replies typed in Chatwoot are sent to the member on WhatsApp exactly
   }
 });
 
-test('AI auto-reply answers member WhatsApp messages when enabled, hands off to staff, and stays quiet when it should', async () => {
+test('AI auto-reply combines quick back-to-back messages, pauses when staff take over, and stays quiet when it should', async () => {
   const { setGeminiModelFactory } = await import('../src/services/gemini.js');
+  const { processPendingAutoReplies } = await import('../src/services/chatwoot.js');
   const prompts = [];
   let aiResponse = { reply: 'We open at 6 AM and close at 10 PM. See you soon!', handoff: false };
   let aiFails = false;
+  let assignee = null;
   setGeminiModelFactory(() => ({
     generateContent: async (prompt) => {
       prompts.push(String(prompt));
@@ -2985,6 +2987,9 @@ test('AI auto-reply answers member WhatsApp messages when enabled, hands off to 
     const body = rawBody ? JSON.parse(rawBody) : null;
     chatwootCalls.push({ method: req.method, path: req.url, body });
     res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.method === 'GET' && /\/conversations\/72$/.test(req.url)) {
+      return res.end(JSON.stringify({ id: 72, status: 'open', meta: assignee ? { assignee } : {} }));
+    }
     if (req.method === 'GET') return res.end(JSON.stringify({ payload: [] }));
     if (req.method === 'POST' && req.url.endsWith('/contacts')) {
       return res.end(JSON.stringify({ payload: { id: 71, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-71' }] } }));
@@ -3006,6 +3011,8 @@ test('AI auto-reply answers member WhatsApp messages when enabled, hands off to 
   const restoreWaha = setWahaConfig({ url: waha.url });
   const previousBinding = process.env.WAHA_SESSION_GYM_ID;
   delete process.env.WAHA_SESSION_GYM_ID;
+  // Runs the auto-reply step as if the member had been quiet for 21 seconds.
+  const afterQuiet = () => processPendingAutoReplies({ now: new Date(Date.now() + 21_000) });
 
   try {
     const owner = await registerOwner('Auto Reply Gym');
@@ -3029,27 +3036,37 @@ test('AI auto-reply answers member WhatsApp messages when enabled, hands off to 
       });
       assert.equal(received.data.queued, true, JSON.stringify(received.data));
       await processPendingChatwootSync();
-      return ChatwootMessage.findOne({ gym: owner.gym._id, providerMessageId: id, direction: 'incoming' });
+      return id;
     };
+    const status = async (id) =>
+      (await ChatwootMessage.findOne({ gym: owner.gym._id, providerMessageId: id, direction: 'incoming' })).autoReplyStatus;
 
     // Off by default: nothing is sent.
-    const offByDefault = await inbound('Hello?');
-    assert.equal(offByDefault.syncStatus, 'synced');
+    const offId = await inbound('Hello?');
+    await afterQuiet();
     assert.equal(sends.length, 0);
+    assert.equal(await status(offId), '', 'left untouched while the feature is off');
+    await ChatwootMessage.updateOne({ providerMessageId: offId }, { $set: { autoReplyStatus: 'skipped' } });
 
     const enable = await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { whatsappAutoReply: true } });
     assert.equal(enable.response.status, 200);
     assert.equal(enable.data.whatsappAutoReply, true);
 
-    const answered = await inbound('What time do you open?');
-    assert.equal(answered.autoReplyStatus, 'sent');
+    // Two quick messages: nothing during the quiet period, then ONE combined reply.
+    const hi = await inbound('Hi');
+    const question = await inbound('What time do you open?');
+    assert.equal(sends.length, 0, 'the worker cycle waits while the member may still be typing');
+    await afterQuiet();
     assert.equal(sends.length, 1);
     assert.equal(sends[0].chatId, '923001234567@c.us');
     assert.equal(sends[0].text, aiResponse.reply);
+    assert.equal(await status(hi), 'sent');
+    assert.equal(await status(question), 'sent');
     const prompt = prompts.at(-1);
+    assert.match(prompt, /answer them together in one reply/);
+    assert.match(prompt, /Hi\nWhat time do you open\?/);
     assert.match(prompt, /Monthly Gold: PKR 4500 for 30 days/);
     assert.match(prompt, /First name: Ali/);
-    assert.match(prompt, /What time do you open\?/);
     assert.doesNotMatch(prompt, /Secret|Othermember|0300 765 4321/, 'other members never reach the AI');
     const posted = chatwootCalls.filter((c) => c.method === 'POST' && c.path.endsWith('/conversations/72/messages') && c.body?.message_type === 'outgoing' && !c.body.private);
     assert.equal(posted.length, 1);
@@ -3058,29 +3075,42 @@ test('AI auto-reply answers member WhatsApp messages when enabled, hands off to 
     const aiRecord = await ChatwootMessage.findOne({ gym: owner.gym._id, aiGenerated: true });
     assert.equal(aiRecord.whatsappStatus, 'sent');
     assert.equal(aiRecord.syncStatus, 'synced');
+    await afterQuiet();
+    assert.equal(sends.length, 1, 'already answered messages are never answered again');
 
     // Handoff: the member still gets a holding reply and staff get a private note.
     aiResponse = { reply: 'A staff member will reply to you shortly.', handoff: true, reason: 'member asked for a refund' };
-    const handoff = await inbound('I want a refund');
-    assert.equal(handoff.autoReplyStatus, 'sent');
+    const refund = await inbound('I want a refund');
+    await afterQuiet();
+    assert.equal(await status(refund), 'sent');
     assert.equal(sends.length, 2);
     const handoffNote = chatwootCalls.find((c) => c.body?.private === true && /handed this conversation to staff/.test(c.body.content));
     assert.match(handoffNote.body.content, /member asked for a refund/);
 
+    // Staff take over by assigning the conversation in Chatwoot: the AI stays quiet.
+    assignee = { id: 2, name: 'Front desk' };
+    const assigned = await inbound('Can I talk to the owner?');
+    await afterQuiet();
+    assert.equal(await status(assigned), 'skipped');
+    assert.equal(sends.length, 2);
+    assignee = null;
+
     // Stale messages (e.g. replayed after an outage) are never answered.
     const stale = await inbound('Are you open?', { ageSeconds: 3600 });
-    assert.equal(stale.autoReplyStatus, 'skipped');
+    await afterQuiet();
+    assert.equal(await status(stale), 'skipped');
     assert.equal(sends.length, 2);
 
     // A Gemini failure sends nothing and never breaks the member's message sync.
     aiFails = true;
     const aiDown = await inbound('Is the pool open?');
-    assert.equal(aiDown.syncStatus, 'synced');
-    assert.equal(aiDown.autoReplyStatus, 'failed');
+    await afterQuiet();
+    assert.equal((await ChatwootMessage.findOne({ providerMessageId: aiDown })).syncStatus, 'synced');
+    assert.equal(await status(aiDown), 'failed');
     assert.equal(sends.length, 2);
     aiFails = false;
 
-    // While staff are handling the conversation, the AI stays quiet.
+    // After a staff reply, the AI stays quiet for that member.
     await ChatwootMessage.create({
       gym: owner.gym._id,
       member: member._id,
@@ -3093,13 +3123,15 @@ test('AI auto-reply answers member WhatsApp messages when enabled, hands off to 
       sentAt: new Date(),
     });
     const staffActive = await inbound('Thanks!');
-    assert.equal(staffActive.autoReplyStatus, 'skipped');
+    await afterQuiet();
+    assert.equal(await status(staffActive), 'skipped');
     assert.equal(sends.length, 2);
 
     // Turning it off stops replies.
     await ChatwootMessage.deleteOne({ externalId: 'chatwoot:staff-1' });
     await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { whatsappAutoReply: false } });
     await inbound('One more question');
+    await afterQuiet();
     assert.equal(sends.length, 2);
   } finally {
     setGeminiModelFactory(null);

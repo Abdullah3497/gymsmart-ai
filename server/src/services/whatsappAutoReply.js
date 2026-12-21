@@ -3,6 +3,7 @@ import { generateJson } from './gemini.js';
 export const AUTO_REPLY_LIMITS = {
   maxReplyChars: 700,
   staleMessageMs: 10 * 60 * 1000, // never answer messages older than this (e.g. after an outage)
+  quietPeriodMs: 20 * 1000, // wait until the member has stopped sending, then answer everything together
   staffActiveMs: 12 * 60 * 60 * 1000, // stay quiet while staff are handling the conversation
   maxRepliesPerHour: 5,
   historyMessages: 8,
@@ -26,7 +27,7 @@ function clean(value, max = 300) {
  * Build the prompt. Only the gym's public details, its active plans, this member's own membership
  * and this member's recent conversation are included: never other members or gym finances.
  */
-export function buildAutoReplyPrompt({ gym, plans, member, history, message }) {
+export function buildAutoReplyPrompt({ gym, plans, member, history, messages }) {
   const planLines = plans.length
     ? plans.map((p) => `- ${clean(p.name, 80)}: PKR ${p.pricePkr} for ${p.durationDays} days`).join('\n')
     : '- (no plans listed)';
@@ -58,8 +59,8 @@ This member (only discuss their own details):
 Recent conversation (oldest first):
 ${historyLines}
 
-Member's latest message:
-"""${clean(message, 2000)}"""
+Member's latest message${messages.length > 1 ? 's (sent one after another; answer them together in one reply)' : ''}:
+"""${messages.map((m) => clean(m, 1000)).join('\n').slice(0, 3000)}"""
 
 Rules:
 - Reply in the same language and script the member used (English, Urdu, or Roman Urdu).
