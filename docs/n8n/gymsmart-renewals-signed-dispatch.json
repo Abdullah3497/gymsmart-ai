@@ -1,0 +1,123 @@
+{
+  "name": "GymSmart renewals (signed dispatch)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## GymSmart renewals: signed dispatch\n\n1. In **Verify and sign dispatch**, set `SECRET` to GymSmart's `N8N_WEBHOOK_SECRET`.\n2. If GymSmart is not at `host.docker.internal:5000`, change the URL in **Dispatch to GymSmart**.\n3. Deactivate any older workflow on the `gym-renewals` path, then activate this one.\n\nn8n stores **no WAHA credentials**: GymSmart verifies the dispatch and sends the WhatsApp message itself. Never use \"Retry execution\" on a run that reached GymSmart; GymSmart already de-duplicates and retries safely.\n\nThe container needs `NODE_FUNCTION_ALLOW_BUILTIN=crypto`.",
+        "height": 380,
+        "width": 460
+      },
+      "id": "c1a7f0e2-2b4e-4c51-9a63-0d1f6a7b8c01",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gym-renewals",
+        "options": {}
+      },
+      "id": "c1a7f0e2-2b4e-4c51-9a63-0d1f6a7b8c02",
+      "name": "GymSmart renewal event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "5b1f6c7e-8a4d-4f2b-9c3e-1a2b3c4d5e6f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// GymSmart -> n8n -> GymSmart signed dispatch. n8n never holds WAHA credentials:\n// GymSmart sends the WhatsApp message itself after verifying this request.\nconst crypto = require('crypto'); // needs NODE_FUNCTION_ALLOW_BUILTIN=crypto on the n8n container\n\n// Same value as N8N_WEBHOOK_SECRET in GymSmart's server/.env.\nconst SECRET = 'REPLACE_WITH_N8N_WEBHOOK_SECRET';\nconst MAX_SKEW_SECONDS = 300;\n\nif (SECRET.startsWith('REPLACE_WITH_')) {\n  throw new Error('Set SECRET in the \"Verify and sign dispatch\" node');\n}\nconst sign = (timestamp, eventId, rawBody) =>\n  'sha256=' + crypto.createHmac('sha256', SECRET).update(`${timestamp}.${eventId}.`).update(rawBody).digest('hex');\n\n// 1. Verify the event really came from GymSmart (HMAC over \"timestamp.eventId.\" + body).\nconst { headers = {}, body = {} } = $input.first().json;\nconst timestamp = String(headers['x-gymsmart-timestamp'] || '');\nconst eventId = String(headers['x-gymsmart-event-id'] || '');\nconst signature = String(headers['x-gymsmart-signature'] || '');\nconst expected = sign(timestamp, eventId, JSON.stringify(body));\nconst fresh = /^\\d{1,12}$/.test(timestamp) && Math.abs(Date.now() / 1000 - Number(timestamp)) <= MAX_SKEW_SECONDS;\nconst matches = signature.length === expected.length &&\n  crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));\nif (!fresh || !matches || body.eventId !== eventId) {\n  throw new Error('Rejected: missing, expired or invalid GymSmart signature');\n}\n\n// 2. Sign the dispatch request back to GymSmart. Only IDs are sent; GymSmart looks up the\n//    approved message and the member's number itself.\nconst dispatchTimestamp = String(Math.floor(Date.now() / 1000));\nconst payload = JSON.stringify({\n  eventId: body.eventId,\n  gymId: body.gymId,\n  outboxId: body.outboxId,\n  timestamp: Number(dispatchTimestamp), // GymSmart requires a number equal to the header\n});\nreturn [{\n  json: {\n    payload,\n    timestamp: dispatchTimestamp,\n    eventId: body.eventId,\n    signature: sign(dispatchTimestamp, body.eventId, payload),\n  },\n}];\n"
+      },
+      "id": "c1a7f0e2-2b4e-4c51-9a63-0d1f6a7b8c03",
+      "name": "Verify and sign dispatch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:5000/api/integrations/n8n/dispatch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-gymsmart-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-gymsmart-event-id",
+              "value": "={{ $json.eventId }}"
+            },
+            {
+              "name": "x-gymsmart-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "c1a7f0e2-2b4e-4c51-9a63-0d1f6a7b8c04",
+      "name": "Dispatch to GymSmart",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "notes": "Retries cover the moment before GymSmart has recorded n8n's acknowledgement (409). Duplicate dispatches are safe: GymSmart answers duplicate and never re-sends."
+    }
+  ],
+  "connections": {
+    "GymSmart renewal event": {
+      "main": [
+        [
+          {
+            "node": "Verify and sign dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and sign dispatch": {
+      "main": [
+        [
+          {
+            "node": "Dispatch to GymSmart",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

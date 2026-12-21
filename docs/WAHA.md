@@ -49,6 +49,22 @@ Leave `WAHA_SESSION_GYM_ID` empty to use the per-gym multi-session mode, which n
 
 The WhatsApp account paired with WAHA is the **sender**. A member whose phone number is that same account sees GymSmart's messages only in their own "Message yourself" chat, with no notification. For a real delivery test, pair WAHA with the gym's number and send to a different test number.
 
+## n8n workflow (signed dispatch)
+
+Import [`docs/n8n/gymsmart-renewals-signed-dispatch.json`](./n8n/gymsmart-renewals-signed-dispatch.json) into n8n. It has three steps:
+
+1. **GymSmart renewal event**: a webhook on `POST /webhook/gym-renewals`, the URL GymSmart's `N8N_WEBHOOK_URL` points to. It answers 200 on receipt.
+2. **Verify and sign dispatch**: checks GymSmart's `x-gymsmart-signature` (HMAC-SHA256 over `timestamp.eventId.` + body, 5-minute window). Forged, expired or tampered events stop here. It then signs a dispatch request containing only `eventId`, `gymId`, `outboxId` and a numeric `timestamp`.
+3. **Dispatch to GymSmart**: `POST /api/integrations/n8n/dispatch`. GymSmart re-checks the signature, confirms the message was approved, sends it through WAHA and records the result. The node retries up to 4 times, 5 seconds apart, because GymSmart answers 409 until it has recorded n8n's acknowledgement. Repeated dispatches are safe: GymSmart replies "duplicate" and never sends twice.
+
+Setup:
+- Set `SECRET` in the Code node to GymSmart's `N8N_WEBHOOK_SECRET`.
+- Change the dispatch URL if GymSmart is not reachable at `host.docker.internal:5000` from the n8n container.
+- Deactivate any other workflow on the `gym-renewals` path.
+- The n8n container needs `NODE_FUNCTION_ALLOW_BUILTIN=crypto`.
+
+n8n stores no WAHA URL or API key, and needs no callback step. Delivery ticks arrive from WAHA's `message.ack` webhook. Do not use n8n's "Retry execution" to resend a message. GymSmart's own outbox retries are the supported path.
+
 ## Inbound webhook setup
 
 For every gym session, add a WAHA webhook pointing to `https://<gymsmart-host>/api/integrations/waha/webhook` and subscribe to the `message` event. Add this custom HTTP header to the webhook:
