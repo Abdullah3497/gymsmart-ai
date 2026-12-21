@@ -55,7 +55,7 @@ export default function AppLayout() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-navy-900">
+    <div className="app-themed min-h-screen bg-slate-50 dark:bg-navy-900">
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-72 transform bg-navy-800 text-slate-200 transition md:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'

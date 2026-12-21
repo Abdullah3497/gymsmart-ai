@@ -16,15 +16,16 @@ import {
   formatDate,
   statusTone,
   StatusBadge,
+  gymToday,
 } from '../components/ui.jsx';
 
 const emptyForm = {
   fullName: '',
   phone: '',
   email: '',
-  joiningDate: new Date().toISOString().slice(0, 10),
+  joiningDate: gymToday(),
   planId: '',
-  membershipStartDate: new Date().toISOString().slice(0, 10),
+  membershipStartDate: gymToday(),
   amountPaid: 0,
   method: 'cash',
   photoUrl: '',

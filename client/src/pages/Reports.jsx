@@ -170,9 +170,9 @@ export default function Reports() {
             {formatDate(`${data.from}T12:00:00+05:00`)} – {formatDate(`${data.to}T12:00:00+05:00`)} · Pakistan time
           </p>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Membership collections" value={pkr(data.membership.collected)} hint={`${data.membership.count} payments`} icon={Wallet} tone="teal" />
-            <StatCard label="POS sales" value={pkr(data.pos.revenue)} hint={`${data.pos.count} sales · kept separate`} icon={ShoppingBag} tone="violet" />
-            <StatCard label="Expenses" value={pkr(data.expenses.total)} hint={`${data.expenses.count} entries`} icon={Receipt} tone="amber" />
+            <StatCard label="Membership collections" value={pkr(data.membership.collected)} hint={`${data.membership.count} payment${data.membership.count === 1 ? '' : 's'}`} icon={Wallet} tone="teal" />
+            <StatCard label="POS sales" value={pkr(data.pos.revenue)} hint={`${data.pos.count} sale${data.pos.count === 1 ? '' : 's'} · kept separate`} icon={ShoppingBag} tone="violet" />
+            <StatCard label="Expenses" value={pkr(data.expenses.total)} hint={`${data.expenses.count} entr${data.expenses.count === 1 ? 'y' : 'ies'}`} icon={Receipt} tone="amber" />
             <StatCard label="Net (revenue − expenses)" value={pkr(data.net)} hint={`Revenue ${pkr(data.revenue)}`} icon={TrendingUp} tone={data.net < 0 ? 'red' : 'blue'} />
           </div>
 
@@ -206,7 +206,7 @@ export default function Reports() {
                     <span className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
                       <Icon size={16} aria-hidden="true" /> {label}
                     </span>
-                    <span className="font-medium text-slate-900 dark:text-white">{pkr(value || 0)}</span>
+                    <span className="whitespace-nowrap font-medium text-slate-900 dark:text-white">{pkr(value || 0)}</span>
                   </li>
                 ))}
               </ul>

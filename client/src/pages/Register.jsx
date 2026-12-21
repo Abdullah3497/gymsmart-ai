@@ -41,7 +41,7 @@ export default function Register() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 dark:bg-navy-900">
+    <div className="app-themed flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 dark:bg-navy-900">
       <Card className="w-full max-w-xl p-8">
         <h1 className="font-display text-2xl">Register your gym</h1>
         <p className="mt-1 text-sm text-slate-500">Creates an owner account and an isolated gym workspace.</p>

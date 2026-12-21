@@ -22,9 +22,10 @@ import {
   formatDate,
   pkr,
   statusLabel,
+  gymToday,
 } from '../components/ui.jsx';
 
-const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+const todayKey = () => gymToday();
 const dayKeyOf = (d) => (d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(d)) : '');
 
 const EMPTY_RENEW = {

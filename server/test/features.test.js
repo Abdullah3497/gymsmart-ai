@@ -396,3 +396,46 @@ test('a stuck queued reminder that never reached WhatsApp can be cancelled with 
   const sent = await OutboundMessage.create({ gym: owner.gym._id, followUp: sentFollowUp._id, member: member.data._id, messageContent: 'x', idempotencyKey: randomUUID(), n8nEventCreatedAt: new Date(), status: 'sent', providerMessageId: 'true_1@c.us_X', sentAt: new Date() });
   assert.equal((await request(`/renewals/outbox/${sent._id}/cancel`, { method: 'POST', token, body: { reason: 'nope' } })).response.status, 409);
 });
+
+test('member portal hides staff-only notes and a password change signs out other portal sessions', async () => {
+  const owner = await registerOwnerFull();
+  const token = owner.token;
+  const plan = await createPlan(token, { pricePkr: 3000 });
+  const created = await addMember(token, {
+    fullName: 'Portal Privacy',
+    planId: plan._id,
+    amountPaid: 1000,
+    method: 'cash',
+    discountPkr: 500,
+    discountReason: 'Owner friend discount',
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  const member = created.data;
+  const extra = await request('/payments', { method: 'POST', token, body: { memberId: member._id, amountPaid: 200, method: 'cash', notes: 'Paid at front desk' } });
+  assert.equal(extra.response.status, 201, JSON.stringify(extra.data));
+  const voided = await request(`/payments/${extra.data._id || extra.data.payment?._id}/void`, { method: 'POST', token, body: { reason: 'Staff typo internal' } });
+  assert.equal(voided.response.status, 200, JSON.stringify(voided.data));
+  assert.equal(await Payment.countDocuments({ gym: owner.gym._id, voidReason: 'Staff typo internal' }), 1);
+  assert.equal(await Membership.countDocuments({ gym: owner.gym._id, discountReason: 'Owner friend discount' }), 1);
+  await request(`/members/${member._id}/portal-access`, { method: 'POST', token, body: { portalEnabled: true, password: 'MemberPass123!' } });
+  const slug = (await Gym.findById(owner.gym._id)).slug;
+  const login = await request('/portal/login', { method: 'POST', body: { gymSlug: slug, identifier: member.memberCode, password: 'MemberPass123!' } });
+  assert.equal(login.response.status, 200);
+  const memberToken = login.data.token;
+
+  for (const path of ['/portal/me', '/portal/payments', '/portal/renewals']) {
+    const res = await request(path, { token: memberToken });
+    assert.equal(res.response.status, 200, path);
+    const text = JSON.stringify(res.data);
+    assert.doesNotMatch(text, /Owner friend discount|Staff typo internal|recordedBy|authorizedBy|voidedBy/, path);
+  }
+  const payments = await request('/portal/payments', { token: memberToken });
+  assert.ok(JSON.stringify(payments.data).includes('Paid at front desk'), 'payment notes remain visible as before');
+
+  // A second device's session ends after a password change; the device that changed it gets a fresh token.
+  const second = await request('/portal/login', { method: 'POST', body: { gymSlug: slug, identifier: member.memberCode, password: 'MemberPass123!' } });
+  const changed = await request('/portal/password', { method: 'POST', token: memberToken, body: { currentPassword: 'MemberPass123!', newPassword: 'NewMemberPass456!' } });
+  assert.equal(changed.response.status, 200, JSON.stringify(changed.data));
+  assert.equal((await request('/portal/me', { token: second.data.token })).response.status, 401);
+  assert.equal((await request('/portal/me', { token: changed.data.token })).response.status, 200);
+});

@@ -18,6 +18,7 @@ import {
   formatDate,
   pkr,
   statusLabel,
+  gymToday,
 } from '../components/ui.jsx';
 
 const paymentState = (p) => (p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status);
@@ -51,7 +52,7 @@ export default function Payments() {
     membershipId: '',
     amountPaid: '',
     method: paymentMethods[0] || 'cash',
-    paidAt: new Date().toISOString().slice(0, 10),
+    paidAt: gymToday(),
     notes: '',
     idempotencyKey: createIdempotencyKey(),
   });
@@ -84,7 +85,7 @@ export default function Payments() {
                 membershipId: '',
                 amountPaid: '',
                 method: 'cash',
-                paidAt: new Date().toISOString().slice(0, 10),
+                paidAt: gymToday(),
                 notes: '',
                 idempotencyKey: createIdempotencyKey(),
               });

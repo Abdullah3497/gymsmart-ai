@@ -2,7 +2,18 @@ import { useEffect, useState } from 'react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
-import { Badge, Button, Card, EmptyState, Input, PageHeader, ReasonDialog, Select, statusLabel } from '../components/ui.jsx';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  PageHeader,
+  ReasonDialog,
+  Select,
+  statusLabel,
+  gymToday,
+} from '../components/ui.jsx';
 
 const PAGE_SIZE = 20;
 
@@ -10,7 +21,7 @@ export default function Attendance() {
   const toast = useToast();
   const [members, setMembers] = useState([]);
   const [memberId, setMemberId] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(gymToday());
   const [q, setQ] = useState('');
   const [list, setList] = useState({ items: [], total: 0, pages: 1, page: 1 });
   const [page, setPage] = useState(1);

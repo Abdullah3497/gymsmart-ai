@@ -27,6 +27,7 @@ import {
   statusTone,
   StatusBadge,
   statusLabel,
+  gymToday,
 } from '../components/ui.jsx';
 
 const TABS = [
@@ -53,7 +54,7 @@ export default function PortalDashboard() {
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [renewForm, setRenewForm] = useState({
     planId: '',
-    preferredStartDate: new Date().toISOString().slice(0, 10),
+    preferredStartDate: gymToday(),
     paymentMethod: 'cash',
     notes: '',
   });
@@ -96,12 +97,12 @@ export default function PortalDashboard() {
   }
 
   if (loading) {
-    return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-500">Loading your portal…</div>;
+    return <div className="app-themed flex min-h-screen items-center justify-center bg-slate-50 text-slate-500 dark:bg-navy-900">Loading your portal…</div>;
   }
 
   if (!data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-4">
+      <div className="app-themed flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-4 dark:bg-navy-900">
         <p className="text-slate-600">Could not load your member profile.</p>
         <Button onClick={signOut}>Back to login</Button>
       </div>
@@ -119,7 +120,7 @@ export default function PortalDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-20 dark:bg-navy-900 md:pb-10">
+    <div className="app-themed min-h-screen bg-slate-50 pb-20 dark:bg-navy-900 md:pb-10">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-navy-900/95">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
           <div className="flex items-center gap-3">
@@ -304,7 +305,7 @@ export default function PortalDashboard() {
                             {p.method} · {formatDate(p.paidAt)}
                           </p>
                         </div>
-                        <StatusBadge status={p.status} />
+                        <StatusBadge status={p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status} />
                       </li>
                     ))}
                   </ul>
@@ -372,6 +373,7 @@ export default function PortalDashboard() {
                   <thead className="text-xs uppercase text-slate-500">
                     <tr>
                       <th className="py-2">Date</th>
+                      <th>Receipt</th>
                       <th>Plan</th>
                       <th>Amount Paid</th>
                       <th>Method</th>
@@ -383,10 +385,11 @@ export default function PortalDashboard() {
                     {payments.map((p) => (
                       <tr key={p._id} className="border-t border-slate-100 dark:border-slate-800">
                         <td className="py-2">{formatDate(p.paidAt)}</td>
+                        <td className="font-mono text-xs">{p.receiptNo || '—'}</td>
                         <td>{p.plan?.name || '—'}</td>
                         <td className="font-medium">{pkr(p.amountPaid)}</td>
-                        <td className="capitalize">{p.method.replace('_', ' ')}</td>
-                        <td><StatusBadge status={p.status} /></td>
+                        <td>{statusLabel(p.method)}</td>
+                        <td><StatusBadge status={p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status} /></td>
                         <td className="text-xs text-slate-500">{p.notes || '—'}</td>
                       </tr>
                     ))}

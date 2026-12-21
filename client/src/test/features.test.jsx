@@ -157,3 +157,26 @@ describe('payments', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/payments/p1/void', { reason: 'Entered twice', refundMethod: undefined }));
   });
 });
+
+describe('theme scope', () => {
+  it('applies dark mode only to the workspace, staff sign-in and member portal', async () => {
+    const { themedPath } = await import('../context/ThemeContext.jsx');
+    expect(themedPath('/app/members')).toBe(true);
+    expect(themedPath('/login')).toBe(true);
+    expect(themedPath('/portal')).toBe(true);
+    expect(themedPath('/')).toBe(false);
+    expect(themedPath('/gym/fitzone')).toBe(false);
+    expect(themedPath('/gyms')).toBe(false);
+    expect(themedPath('/portal/login')).toBe(false);
+  });
+});
+
+describe('gym dates', () => {
+  it('uses the Pakistan date, not UTC, between midnight and 5am PKT', async () => {
+    const { gymToday } = await import('../components/ui.jsx');
+    // 21 Dec 20:52 UTC is 22 Dec 01:52 in Pakistan.
+    expect(gymToday(new Date('2026-12-21T20:52:00Z'))).toBe('2026-12-22');
+    expect(gymToday(new Date('2026-12-22T18:59:00Z'))).toBe('2026-12-22');
+    expect(gymToday(new Date('2026-12-22T19:00:00Z'))).toBe('2026-12-23');
+  });
+});

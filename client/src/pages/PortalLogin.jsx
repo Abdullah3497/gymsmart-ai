@@ -17,11 +17,10 @@ export default function PortalLogin() {
   });
   const [busy, setBusy] = useState(false);
 
-  if (localStorage.getItem('gs_portal_token')) {
-    return <Navigate to="/portal" replace />;
-  }
+  const alreadySignedIn = Boolean(localStorage.getItem('gs_portal_token'));
 
   useEffect(() => {
+    if (alreadySignedIn) return;
     api
       .get('/public/gyms')
       .then(({ data }) => {
@@ -56,6 +55,11 @@ export default function PortalLogin() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // Redirect only after every hook has run, so the hook count never changes between renders.
+  if (alreadySignedIn) {
+    return <Navigate to="/portal" replace />;
   }
 
   return (

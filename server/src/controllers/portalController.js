@@ -19,6 +19,11 @@ import { notify } from '../services/notifications.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { startOfGymDay } from '../utils/dates.js';
 
+// Staff-only fields (reasons, who authorised or recorded something, internal notes) never go to members.
+const PORTAL_MEMBERSHIP_FIELDS =
+  '-authorizedBy -cancelledBy -cancelReason -creditReason -complimentaryReason -discountReason -freezes.createdBy -freezes.reason';
+const PORTAL_PAYMENT_FIELDS = '-recordedBy -voidedBy -voidReason -idempotencyKey';
+
 function publicGymForPortal(gym) {
   return {
     _id: gym._id,
@@ -138,12 +143,14 @@ export const portalMe = asyncHandler(async (req, res) => {
   const [member, gym, memberships, payments, attendance, renewalRequests, plans] = await Promise.all([
     Member.findOne({ _id: req.member._id, gym: req.gymId })
       .populate('currentPlan', 'name durationDays pricePkr description benefits')
-      .populate('currentMembership'),
+      .populate({ path: 'currentMembership', select: PORTAL_MEMBERSHIP_FIELDS }),
     Gym.findById(req.gymId),
     Membership.find({ gym: req.gymId, member: req.member._id })
+      .select(PORTAL_MEMBERSHIP_FIELDS)
       .populate('plan', 'name durationDays pricePkr benefits')
       .sort({ startDate: -1 }),
     Payment.find({ gym: req.gymId, member: req.member._id })
+      .select(PORTAL_PAYMENT_FIELDS)
       .populate('plan', 'name')
       .sort({ paidAt: -1 }),
     Attendance.find({ gym: req.gymId, member: req.member._id }).sort({ checkInAt: -1 }).limit(30),
@@ -259,9 +266,11 @@ export const portalAttendance = asyncHandler(async (req, res) => {
 export const portalPayments = asyncHandler(async (req, res) => {
   const [memberships, payments] = await Promise.all([
     Membership.find({ gym: req.gymId, member: req.member._id })
+      .select(PORTAL_MEMBERSHIP_FIELDS)
       .populate('plan', 'name durationDays pricePkr')
       .sort({ startDate: -1 }),
     Payment.find({ gym: req.gymId, member: req.member._id })
+      .select(PORTAL_PAYMENT_FIELDS)
       .populate('plan', 'name')
       .populate('membership', 'pricePkr startDate endDate')
       .sort({ paidAt: -1 }),
@@ -277,6 +286,7 @@ export const portalListRenewals = asyncHandler(async (req, res) => {
       .populate('plan', 'name durationDays pricePkr')
       .sort({ createdAt: -1 }),
     Membership.find({ gym: req.gymId, member: req.member._id })
+      .select(PORTAL_MEMBERSHIP_FIELDS)
       .populate('plan', 'name durationDays pricePkr')
       .sort({ startDate: -1 }),
   ]);

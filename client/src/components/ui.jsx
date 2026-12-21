@@ -164,6 +164,11 @@ export function PageHeader({ title, subtitle, actions }) {
   );
 }
 
+/** Today's date (YYYY-MM-DD) in Pakistan time — gym days follow Asia/Karachi, not UTC. */
+export function gymToday(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(date);
+}
+
 export function pkr(n) {
   if (n === null || n === undefined) return '—';
   return `PKR ${Number(n).toLocaleString('en-PK')}`;

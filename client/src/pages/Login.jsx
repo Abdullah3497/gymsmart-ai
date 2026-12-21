@@ -29,7 +29,7 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-navy-900">
+    <div className="app-themed flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-navy-900">
       <Card className="w-full max-w-md p-8">
         <h1 className="font-display text-2xl">Welcome back</h1>
         <p className="mt-1 text-sm text-slate-500">Sign in to your gym workspace.</p>
