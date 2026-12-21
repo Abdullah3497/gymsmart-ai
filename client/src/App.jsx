@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import AppLayout from './layouts/AppLayout.jsx';
+import { RememberPublicPage } from './components/AuthBackLink.jsx';
 import Landing from './pages/Landing.jsx';
 const PublicGyms = lazy(() => import('./pages/PublicGyms.jsx'));
 const GymStorefront = lazy(() => import('./pages/GymStorefront.jsx'));
@@ -35,6 +36,7 @@ function PageFallback() {
 export default function App() {
   return (
     <Suspense fallback={<PageFallback />}>
+    <RememberPublicPage />
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/gyms" element={<PublicGyms />} />

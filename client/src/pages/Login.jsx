@@ -4,6 +4,7 @@ import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { Button, Card, Input } from '../components/ui.jsx';
+import AuthBackLink from '../components/AuthBackLink.jsx';
 
 export default function Login() {
   const { user, applyAuth } = useAuth();
@@ -31,6 +32,7 @@ export default function Login() {
   return (
     <div className="app-themed flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-navy-900">
       <Card className="w-full max-w-md p-8">
+        <AuthBackLink className="mb-4" />
         <h1 className="font-display text-2xl">Welcome back</h1>
         <p className="mt-1 text-sm text-slate-500">Sign in to your gym workspace.</p>
         <form className="mt-6 space-y-4" onSubmit={submit}>

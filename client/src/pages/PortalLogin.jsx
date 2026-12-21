@@ -4,6 +4,7 @@ import api from '../api/client.js';
 import portalApi from '../api/portalClient.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { Button, Card, Input, Select } from '../components/ui.jsx';
+import AuthBackLink from '../components/AuthBackLink.jsx';
 
 export default function PortalLogin() {
   const toast = useToast();
@@ -65,6 +66,7 @@ export default function PortalLogin() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#f6f4ef] px-4 py-10">
       <Card className="w-full max-w-md p-8">
+        <AuthBackLink className="mb-4" />
         <div className="mb-6 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-navy-800 text-sm font-bold text-white">

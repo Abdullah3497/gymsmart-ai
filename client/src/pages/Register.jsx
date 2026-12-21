@@ -4,6 +4,7 @@ import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { Button, Card, Input } from '../components/ui.jsx';
+import AuthBackLink from '../components/AuthBackLink.jsx';
 
 export default function Register() {
   const { user, applyAuth } = useAuth();
@@ -43,6 +44,7 @@ export default function Register() {
   return (
     <div className="app-themed flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 dark:bg-navy-900">
       <Card className="w-full max-w-xl p-8">
+        <AuthBackLink className="mb-4" />
         <h1 className="font-display text-2xl">Register your gym</h1>
         <p className="mt-1 text-sm text-slate-500">Creates an owner account and an isolated gym workspace.</p>
         <form className="mt-6 grid gap-4 sm:grid-cols-2" onSubmit={submit}>
