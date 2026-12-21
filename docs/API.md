@@ -29,8 +29,15 @@ Gym identity is taken from the JWT (`user.gym`). Clients must never send a gym I
 | GET | `/members/:id` | Profile + histories |
 | PATCH | `/members/:id` | Profile fields |
 | POST | `/members/:id/archive` | Soft hide |
-| DELETE | `/members/:id` | Hard delete related records |
-| POST | `/members/:id/renew` | New membership; previous kept |
+| DELETE | `/members/:id` | Deletes the member and related records; refused when the member has payments (void or archive instead) |
+| POST | `/members/:id/renew` | New membership; previous kept. A renewal before expiry is queued (`scheduled`) so no days are lost |
+| POST | `/members/:id/freeze` | `{ startDate, endDate, reason }` — freezes the active membership and extends its end date (`renewals` permission) |
+| POST | `/members/:id/memberships/:membershipId/freezes/:freezeId/end` | Ends a freeze early |
+| POST | `/members/:id/memberships/:membershipId/cancel` | `{ reason }` — cancels a membership; the record is kept |
+
+Membership statuses: `pending_payment`, `scheduled`, `active`, `expired`, `cancelled`. A membership activates once paid
+(or complimentary, on credit, zero-priced, or partly paid when the gym allows partial activation). Discounts,
+complimentary and on-credit memberships require the owner and a reason.
 
 ## Plans
 
@@ -38,7 +45,7 @@ GET `/plans`, POST `/plans`, PATCH `/plans/:id`
 
 ## Attendance
 
-POST `/attendance/check-in` `{ memberId }` or `{ qrCode: "GYMSMART:<memberCode>" }` — rejects duplicate `dateKey`  
+POST `/attendance/check-in` `{ memberId }` or `{ qrCode: "GYMSMART:<memberCode>" }` — rejects duplicate `dateKey` and members without an active membership; `{ override: true, overrideReason }` lets permitted staff check in anyway  
 POST `/attendance/:id/check-out`  
 GET `/attendance?date=YYYY-MM-DD&q=`  
 GET `/attendance/stats`
@@ -48,7 +55,11 @@ GET `/attendance/stats`
 GET `/payments?status=&q=&page=`  
 POST `/payments`  
 GET `/payments/outstanding`  
-GET `/payments/monthly-report`
+GET `/payments/monthly-report`  
+POST `/payments/:id/void` `{ reason }` (owner) — keeps the record, excluded from totals  
+POST `/payments/:id/refund` `{ reason, refundMethod? }` (owner) — keeps the record, excluded from totals
+
+Each payment gets a receipt number (`RCP-000001`). Amounts are stored in integer minor units.
 
 ## Renewals
 
@@ -58,7 +69,9 @@ POST `/renewals/follow-ups/:id/approve` `{ editedMessage? }`
 POST `/renewals/follow-ups/:id/reject`  
 PATCH `/renewals/follow-ups/:id` `{ editedMessage, status, outcome }`  
 POST `/renewals/requests/:id/approve` `{ amountPaid?, method?, startDate?, reviewNotes? }`  
-POST `/renewals/requests/:id/reject` `{ reviewNotes? }`
+POST `/renewals/requests/:id/reject` `{ reviewNotes? }`  
+POST `/renewals/outbox/:id/cancel` `{ reason }` — only messages that were never handed to a provider  
+POST `/renewals/run-expiry-check` — runs the daily expiry check now (drafts and notifications only; nothing is sent)
 
 Renewal dashboard expiry candidates and new draft generation exclude archived members. Archiving a member cancels unsent draft/queued follow-ups.
 
@@ -134,11 +147,39 @@ The recovery worker runs every `RENEWAL_RECOVERY_INTERVAL_MS` (default 30 second
 
 Chatwoot API credentials stay on the backend. Successfully sent renewal messages are synchronized through a durable retry queue as private Chatwoot notes, so Chatwoot does not send the WhatsApp message a second time. Webhook tenant association comes only from the local contact mapping; external gym identifiers are ignored. See [Chatwoot setup](./CHATWOOT.md) for configuration and payload/security details.
 
+## Finance, reports and exports
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/reports/finance` | `reports` | Query `from`, `to` (`YYYY-MM-DD`, Pakistan dates; default: this month). Membership income, POS sales, refunds, expenses, outstanding balances and profit |
+| GET | `/exports/members.csv` | `members` | CSV download |
+| GET | `/exports/payments.csv` | `payments` | Query `from`, `to` |
+| GET | `/exports/attendance.csv` | `attendance` | Query `from`, `to` |
+| GET | `/exports/finance.csv` | `reports` | Query `from`, `to` |
+| GET | `/expenses` | `payments` | Query `from`, `to` |
+| POST | `/expenses` | `payments` | `{ category, amountPkr, spentAt?, description?, method? }` |
+| POST | `/expenses/:id/void` | owner | `{ reason }` |
+
+CSV cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets do not run them as formulas.
+
+## Notifications
+
+GET `/notifications`  
+POST `/notifications/read-all`  
+POST `/notifications/:id/read`
+
+## Leads
+
+POST `/inquiries/:id/convert` (`members` permission) — creates a member from a public-page inquiry; body fields
+override the inquiry's name, phone and email, and `planId` adds a first membership.
+
 ## AI
 
 POST `/ai/chat` `{ message, conversationId? }` — tool-constrained  
 GET `/ai/conversations`  
 GET `/ai/conversations/:id`  
+DELETE `/ai/conversations/:id` — deletes one of your chats  
+DELETE `/ai/conversations` — deletes all of your chats  
 GET `/ai/insights`  
 GET `/ai/tools`
 

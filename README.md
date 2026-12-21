@@ -4,6 +4,41 @@ AI-powered gym management for independent Pakistani gyms. Members, attendance, p
 
 This is a university Web Technologies project implemented as a commercial-style MERN SaaS.
 
+**Status:** runs locally (see setup below). It is not deployed; the
+[Production Deployment Checklist](#production-deployment-checklist) lists what a deployment needs.
+
+## Features
+
+**Gym workspace (owner and staff)**
+- Dashboard: members, revenue, expiring memberships and unpaid balances
+- Members with member codes (`GS-0001`), one phone number per member within a gym, search and status filters
+- Membership lifecycle: awaiting payment, scheduled, active, expired, cancelled; activation on payment (partial payment
+  optional); early renewals queued so no days are lost; freeze and cancel; discounts, complimentary and on-credit
+  memberships need the owner and a reason. All dates follow Pakistan time
+- Plans, attendance by QR code or member ID (inactive members blocked; owner-controlled override with a reason)
+- Payments with receipt numbers and a printable branded receipt; voids and refunds keep the record
+- Finance report (income, POS sales, refunds, expenses, profit), expenses, CSV exports, point of sale
+- Leads from the public page, follow-ups and conversion into members
+- Renewals: Gemini-drafted reminders that staff approve before sending, a daily expiry check, an outbox
+- Notifications, Insights (trends, retention lists, rule-based next steps, AI recommendations)
+- AI assistant answering from the gym's own data through named, permission-checked tools
+- Staff accounts with per-area permissions; settings for gym profile, logo, public page and policies
+- Dark mode, phone-friendly layout, print styles
+
+**Member portal** (`/portal/login`)
+- Membership status with a banner that explains frozen, unpaid and not-yet-started memberships; check-in QR code
+- Attendance and payment history, printable receipts, freeze periods
+- Renewal requests (approved by the gym), profile and password; members never see staff-only notes
+
+**Public pages:** product landing page, gyms list, each gym's page with plans, an enquiry form and a rate-limited chatbot.
+
+**Optional integrations**
+- WhatsApp through [WAHA](./docs/WAHA.md), with renewal reminders dispatched by an
+  [n8n workflow](./docs/n8n/gymsmart-renewals-signed-dispatch.json) using signed requests
+- [Chatwoot](./docs/CHATWOOT.md) team inbox: member replies appear in Chatwoot, staff reply from Chatwoot, and an
+  optional AI auto-reply answers gym questions until staff take over
+- Google Gemini for drafts, the assistant and insights; every other feature works without it
+
 ## Stack
 
 - **Client:** React 18, Vite, Tailwind CSS, React Router, Axios, Recharts, Lucide
@@ -27,6 +62,8 @@ Open **Command Prompt** or **PowerShell** in the folder where you cloned this re
 cd server
 copy .env.example .env
 ```
+
+On macOS or Linux use `cp .env.example .env`.
 
 Edit `server\.env`:
 
@@ -82,10 +119,20 @@ Seed data is **fictional**.
 ## Project layout
 
 ```
-client/     React SPA
-server/     Express API
-docs/API.md REST reference
+client/                 React SPA (Vite)
+server/                 Express API, background workers, tests (server/test), e2e runner (server/scripts)
+docs/API.md             REST reference
+docs/WAHA.md            WhatsApp (WAHA) and n8n setup
+docs/CHATWOOT.md        Chatwoot setup
+docs/n8n/               Importable n8n workflow
+docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 ```
+
+## Test status
+
+Last full run: backend 99/99 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 22/22 (`npm test`), production
+build OK. Browser checks of the gym workspace and every member-portal tab also passed. All tests use temporary
+in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 
 ## Security notes
 
