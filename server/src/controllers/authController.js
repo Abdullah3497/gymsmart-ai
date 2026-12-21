@@ -29,7 +29,9 @@ export const register = asyncHandler(async (req, res) => {
     slug,
     phone: phone || '',
     whatsappNumber: phone || '',
-    email: email || '',
+    // The gym's public contact email starts blank: the owner's login email is private and is
+    // only shown publicly if the owner enters a contact email in Settings.
+    email: '',
     city: city || '',
     address: address || '',
     subscriptionPlan: 'starter',

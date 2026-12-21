@@ -439,3 +439,19 @@ test('member portal hides staff-only notes and a password change signs out other
   assert.equal((await request('/portal/me', { token: second.data.token })).response.status, 401);
   assert.equal((await request('/portal/me', { token: changed.data.token })).response.status, 200);
 });
+
+test('a new gym does not publish the owner login email; a contact email set in Settings is shown', async () => {
+  const owner = await registerOwnerFull();
+  const gym = await Gym.findById(owner.gym._id);
+  assert.equal(gym.email, '');
+  await Gym.updateOne({ _id: gym._id }, { $set: { publicEnabled: true } });
+  const ownerEmail = (await User.findOne({ gym: gym._id, role: 'owner' })).email;
+  const before = await request(`/public/gyms/${gym.slug}`);
+  assert.equal(before.response.status, 200, JSON.stringify(before.data));
+  assert.equal(JSON.stringify(before.data).includes(ownerEmail), false);
+
+  const set = await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { email: 'frontdesk@gym.test' } });
+  assert.equal(set.response.status, 200, JSON.stringify(set.data));
+  const after = await request(`/public/gyms/${gym.slug}`);
+  assert.ok(JSON.stringify(after.data).includes('frontdesk@gym.test'));
+});

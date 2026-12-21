@@ -111,7 +111,7 @@ export default function Settings() {
             <Input id="gc" label="City" value={gymForm.city} onChange={(e) => setGymForm({ ...gymForm, city: e.target.value })} />
             <Input id="gp" label="Phone" value={gymForm.phone} onChange={(e) => setGymForm({ ...gymForm, phone: e.target.value })} />
             <Input id="gw" label="WhatsApp contact number" value={gymForm.whatsappNumber} onChange={(e) => setGymForm({ ...gymForm, whatsappNumber: e.target.value })} />
-            <Input id="ge" label="Email" value={gymForm.email} onChange={(e) => setGymForm({ ...gymForm, email: e.target.value })} />
+            <Input id="ge" label="Public contact email (shown on your gym page; optional)" type="email" value={gymForm.email} onChange={(e) => setGymForm({ ...gymForm, email: e.target.value })} />
             <Input id="gh" label="Opening hours" value={gymForm.openingHours} onChange={(e) => setGymForm({ ...gymForm, openingHours: e.target.value })} />
             <Input id="glogo" label="Logo URL (optional)" value={gymForm.logoUrl} onChange={(e) => setGymForm({ ...gymForm, logoUrl: e.target.value })} />
             <div className="md:col-span-2">

@@ -181,7 +181,7 @@ Commits `e6edbb8`, `e9f1569`, `a8a4748` and `589f3a4` on `production-readiness` 
 - The dev API reloads automatically, so the daily job also ran on the live database on 22 Dec. It created 1 reminder draft (not sent) and 3 notifications.
 
 ### Still open
-- **Public storefront email:** it shows the gym's contact email. Registration fills that field with the owner's login email, which the owner can change in Settings. Decide whether new gyms should start with it blank.
+- ~~Public storefront email~~ resolved: new gyms start with a blank public contact email (commit after 5c392c5). Existing gyms keep whatever they have.
 - **Not live-verified:** taking a Chatwoot conversation over by staff reply.
 - **Gemini recommendations:** verified only in the "not configured" state during browser tests (no key in the isolated stack).
 - **Run in a real browser against your own data:** freeze, void and refund all passed against seeded test data only.
