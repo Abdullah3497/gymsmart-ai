@@ -81,6 +81,14 @@ async function ensureInboundJob(message) {
   );
 }
 
+// Logs why an inbound event was dropped (no message content or phone numbers).
+function ignored(reason, extra = {}) {
+  if (process.env.NODE_ENV !== 'test') {
+    console.info(JSON.stringify({ level: 'info', event: 'waha_inbound_ignored', reason, ...extra }));
+  }
+  return { ok: true, ignored: true };
+}
+
 export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
   verifyWebhookSecret(req);
   const body = objectValue(req.body);
@@ -137,10 +145,10 @@ export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
     return { ok: true, delivered: true, outboxId: outbound._id };
   }
 
-  if (payload.fromMe === true || payload.from_me === true) return { ok: true, ignored: true };
+  if (payload.fromMe === true || payload.from_me === true) return ignored('from_me', { webhookEvent: event });
   const from = typeof payload.from === 'string' ? payload.from : payload.chatId;
   if (typeof from !== 'string' || /@(g\.us|broadcast|newsletter)$/i.test(from)) {
-    return { ok: true, ignored: true };
+    return ignored('not_a_direct_chat', { webhookEvent: event, kind: typeof from === 'string' ? from.split('@')[1] : typeof from });
   }
 
   const id = providerMessageId(payload);
@@ -151,7 +159,7 @@ export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
         ? payload.text.body
         : '';
   if (!id || !content || content.length > 10000) {
-    return { ok: true, ignored: true };
+    return ignored(!id ? 'no_message_id' : !content ? 'no_text' : 'too_long', { webhookEvent: event, kind: from.split('@')[1] });
   }
 
   // Senders may be identified by a privacy linked ID (`<digits>@lid`); ask WAHA for the phone number.
@@ -159,7 +167,7 @@ export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
     ? await resolveWahaLidToPhone({ session, lid: from, fetchImpl })
     : normalizePakistaniWhatsAppNumber(from.replace(/@c\.us$/i, ''));
   if (!chatId) {
-    return { ok: true, ignored: true };
+    return ignored('sender_phone_unknown', { webhookEvent: event, kind: from.split('@')[1] });
   }
 
   const member = await findMemberByPhone(gymId, chatId);

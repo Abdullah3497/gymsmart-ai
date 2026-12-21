@@ -182,6 +182,6 @@ Commits `e6edbb8`, `e9f1569`, `a8a4748` and `589f3a4` on `production-readiness` 
 
 ### Still open
 - ~~Public storefront email~~ resolved: new gyms start with a blank public contact email (commit after 5c392c5). Existing gyms keep whatever they have.
-- **Not live-verified:** taking a Chatwoot conversation over by staff reply.
+- Staff takeover in Chatwoot: LIVE-VERIFIED 2026-12-22 (AI answered while assigned; staff reply reassigned conversation 4 to the staff member; the next member message was skipped by the AI).
 - **Gemini recommendations:** verified only in the "not configured" state during browser tests (no key in the isolated stack).
 - **Run in a real browser against your own data:** freeze, void and refund all passed against seeded test data only.

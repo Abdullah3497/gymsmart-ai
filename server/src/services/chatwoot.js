@@ -1132,6 +1132,9 @@ async function markAutoReply(messageIds, gymId, status, reason) {
     { _id: { $in: messageIds }, gym: gymId, autoReplyStatus: { $in: ['', null, 'claimed'] } },
     { $set: { autoReplyStatus: status } }
   );
+  if (status === 'skipped') {
+    logEvent('info', 'whatsapp_auto_reply_skipped', { gymId: gymId.toString(), reason: reason || 'skipped', messages: messageIds.length });
+  }
   return reason || status;
 }
 
