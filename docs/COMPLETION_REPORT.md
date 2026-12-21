@@ -14,7 +14,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 | Dependency audit | `npm audit` | server (prod deps) and client | **0 vulnerabilities** (were 2 critical in each) |
 | Gemini | **Live provider** | one-off script | Valid key answers (`gemini-3-flash-preview`, ~1.4 s); invalid key → `503 GEMINI_AUTH` |
 | Chatwoot | **Live provider** (self-hosted CE 4.21 in Docker) | manual | Contact sync, renewal private notes, and a signed `message_created` webhook accepted (2xx) |
-| WAHA / n8n | **WAHA outbound live** (Core, `default` session, single-gym mode); n8n not live: no workflow imported | | Full chain verified against local stand-ins only |
+| WAHA / n8n | **Outbound live**: GymSmart → n8n → WAHA → test phone, received. Callback to GymSmart still failing (fix in progress) | | Full chain verified against local stand-ins only |
 | Manual browser testing | **Not performed** | | No browser automation was available in this session |
 
 Failed tests: none.
@@ -71,7 +71,7 @@ Verified through automated API tests and the end-to-end run, not by clicking thr
 | --- | --- | --- |
 | **Gemini** | ✅ Live-verified (valid key works; invalid-key, quota, timeout and outage handling tested) | Consider a stable model instead of `gemini-3-flash-preview` for production |
 | **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): 3 contacts synced, renewal private notes created, signed webhook accepted by GymSmart | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Inbound WhatsApp → Chatwoot still needs a live WAHA inbound message |
-| **WAHA** | ⚠️ Partly live. WAHA Core 2026.11 `default` session is WORKING, and earlier renewal sends were accepted. WAHA Core has only one session, so single-gym mode (`WAHA_SESSION_GYM_ID`) was added and is covered by automated tests (69/69) but has **not yet been tried against the live WAHA**. No message has reached a second phone: WAHA is paired with the same number as the test member, so messages land in "Message yourself" | Set `WAHA_SESSION_GYM_ID` in `server/.env`, then send to a **second test number** that is not the paired account |
+| **WAHA** | ⚠️ Outbound live-verified on 2026-12-21: two renewal reminders were approved in GymSmart, sent through n8n → WAHA Core `default` session (201) and received on a separate test phone. That run used the user's existing n8n workflow, which calls WAHA directly and keeps the WAHA key in n8n. GymSmart's signed dispatch path and single-gym mode are covered by automated tests only. The workflow's "sent" callback was rejected (`400 Invalid n8n callback payload`) because WEBJS returns the message id as an object; the one-line Code-node fix (`id._serialized`) is in progress. Inbound WhatsApp → Chatwoot not yet tested live | Apply the Code-node fix and re-test the callback; move the workflow to GymSmart's signed dispatch endpoint (docs/WAHA.md); test an inbound reply |
 | **n8n** | ⏸ Verified against a local protocol stand-in only | Running n8n with a workflow that verifies the GymSmart HMAC and calls the signed dispatch (the repo has no workflow export yet) |
 
 ## 5. Security review
