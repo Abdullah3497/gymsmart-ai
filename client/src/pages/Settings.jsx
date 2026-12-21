@@ -185,8 +185,10 @@ export default function Settings() {
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await api.post('/settings/password', pw);
-              toast.success('Password changed');
+              const { data } = await api.post('/settings/password', pw);
+              // Other sessions are signed out; keep this one with the fresh token.
+              if (data?.token) localStorage.setItem('gs_token', data.token);
+              toast.success('Password changed. Other devices have been signed out.');
               setPw({ currentPassword: '', newPassword: '' });
             } catch (err) {
               toast.error(err.response?.data?.message || 'Could not change password');

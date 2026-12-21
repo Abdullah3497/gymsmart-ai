@@ -10,7 +10,7 @@ const gymInquirySchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true, maxlength: 1000 },
     status: {
       type: String,
-      enum: ['new', 'contacted', 'converted', 'closed'],
+      enum: ['new', 'contacted', 'converting', 'converted', 'closed'],
       default: 'new',
       index: true,
     },

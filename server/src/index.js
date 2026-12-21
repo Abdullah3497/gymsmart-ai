@@ -15,11 +15,15 @@ import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { startN8nDeliveryWorker } from './services/n8nWebhook.js';
 import { startChatwootSyncWorker } from './services/chatwoot.js';
 import { startRenewalRecoveryWorker } from './services/renewalRecovery.js';
+import { startDailyJobsWorker } from './services/dailyJobs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
-app.set('trust proxy', 1);
+// Only trust X-Forwarded-For when a known reverse proxy sits in front (TRUST_PROXY=1 or a list of
+// addresses); otherwise clients could fake their IP and get around rate limits.
+const trustProxy = process.env.TRUST_PROXY?.trim();
+app.set('trust proxy', trustProxy ? (/^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy) : false);
 // Flat query strings only: prevents `?status[$ne]=x` from becoming a MongoDB operator object.
 app.set('query parser', 'simple');
 
@@ -94,6 +98,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       startN8nDeliveryWorker();
       startChatwootSyncWorker();
       startRenewalRecoveryWorker();
+      startDailyJobsWorker();
       app.listen(port, () => {
         console.log(`GymSmart AI API listening on http://localhost:${port}`);
       });

@@ -25,6 +25,8 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ['owner', 'staff'], required: true },
     isActive: { type: Boolean, default: true },
+    // Incremented on password change: tokens issued before it stop working.
+    tokenVersion: { type: Number, default: 0 },
     permissions: { type: permissionsSchema, default: () => ({}) },
   },
   { timestamps: true }

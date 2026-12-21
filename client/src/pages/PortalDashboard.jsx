@@ -582,8 +582,9 @@ export default function PortalDashboard() {
                   e.preventDefault();
                   setBusy(true);
                   try {
-                    await portalApi.post('/portal/password', pwForm);
-                    toast.success('Password updated');
+                    const { data } = await portalApi.post('/portal/password', pwForm);
+                    if (data?.token) localStorage.setItem('gs_portal_token', data.token);
+                    toast.success('Password updated. Other devices have been signed out.');
                     setPwForm({ currentPassword: '', newPassword: '' });
                   } catch (err) {
                     toast.error(err.response?.data?.message || 'Could not change password');

@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import { Gym, GymInquiry, MembershipPlan } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
+import { startOfGymDay } from '../utils/dates.js';
+import { createMemberFromInput } from './memberController.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
@@ -205,16 +207,73 @@ export const listInquiries = asyncHandler(async (req, res) => {
 });
 
 export const updateInquiryStatus = asyncHandler(async (req, res) => {
-  const { status } = req.body || {};
-  if (!['new', 'contacted', 'converted', 'closed'].includes(status)) {
-    throw new AppError('Invalid inquiry status', 400);
+  const { status, followUpDate, notes } = req.body || {};
+  const set = {};
+  if (status !== undefined) {
+    if (!['new', 'contacted', 'converted', 'closed'].includes(status)) {
+      throw new AppError('Invalid inquiry status', 400);
+    }
+    if (status === 'converted') throw new AppError('Use “Convert to member” to convert an inquiry', 400);
+    set.status = status;
   }
+  if (followUpDate !== undefined) {
+    if (followUpDate === null || followUpDate === '') set.followUpDate = null;
+    else {
+      try {
+        set.followUpDate = startOfGymDay(followUpDate);
+      } catch {
+        throw new AppError('Follow-up date is invalid', 400);
+      }
+    }
+  }
+  if (notes !== undefined) {
+    if (typeof notes !== 'string' || notes.length > 1000) throw new AppError('Notes must be up to 1000 characters', 400);
+    set.notes = notes.trim();
+  }
+  if (!Object.keys(set).length) throw new AppError('Nothing to update', 400);
   const inquiry = await GymInquiry.findOneAndUpdate(
-    { _id: req.params.id, gym: req.gymId },
-    { $set: { status } },
+    { _id: req.params.id, gym: req.gymId, status: { $ne: 'converted' } },
+    { $set: set },
     { returnDocument: 'after' }
   ).populate('interestedPlan', 'name pricePkr durationDays');
-  if (!inquiry) throw new AppError('Inquiry not found', 404);
-  await logActivity(req.gymId, req.user._id, `Updated inquiry status to ${status}`, 'GymInquiry', inquiry._id);
+  if (!inquiry) throw new AppError('Inquiry not found or already converted', 404);
+  await logActivity(req.gymId, req.user._id, 'Updated inquiry', 'GymInquiry', inquiry._id, set.status ? { status: set.status } : {});
   res.json(inquiry);
+});
+
+/** Turn an inquiry into a member (claimed atomically so it is converted only once). */
+export const convertInquiry = asyncHandler(async (req, res) => {
+  const inquiry = await GymInquiry.findOneAndUpdate(
+    { _id: req.params.id, gym: req.gymId, status: { $nin: ['converted', 'converting'] }, convertedMember: null },
+    { $set: { status: 'converting' } },
+    { returnDocument: 'before' }
+  );
+  if (!inquiry) {
+    const exists = await GymInquiry.exists({ _id: req.params.id, gym: req.gymId });
+    throw new AppError(exists ? 'This inquiry was already converted' : 'Inquiry not found', exists ? 409 : 404);
+  }
+  let member;
+  try {
+    const body = req.body || {};
+    member = await createMemberFromInput(req, {
+      ...body,
+      fullName: body.fullName || inquiry.name,
+      phone: body.phone || inquiry.phone,
+      email: body.email ?? inquiry.email,
+      planId: body.planId || undefined,
+    });
+  } catch (error) {
+    await GymInquiry.updateOne({ _id: inquiry._id, gym: req.gymId, status: 'converting' }, { $set: { status: inquiry.status } });
+    throw error;
+  }
+  const updated = await GymInquiry.findOneAndUpdate(
+    { _id: inquiry._id, gym: req.gymId },
+    { $set: { status: 'converted', convertedMember: member._id } },
+    { returnDocument: 'after' }
+  );
+  await logActivity(req.gymId, req.user._id, 'Converted inquiry to member', 'GymInquiry', inquiry._id, {
+    member: member.fullName,
+    memberCode: member.memberCode,
+  });
+  res.status(201).json({ inquiry: updated, member });
 });

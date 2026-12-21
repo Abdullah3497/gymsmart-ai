@@ -15,8 +15,10 @@ import {
 } from '../utils/dates.js';
 import { syncExpiredMemberships } from '../services/membershipService.js';
 import { outstandingSummary } from '../services/paymentLedger.js';
+import { retentionFacts } from '../services/retention.js';
 
-const FINANCE_TOOLS = new Set(['get_month_revenue', 'compare_month_revenue', 'get_pending_payments']);
+const FINANCE_TOOLS = new Set(['get_month_revenue', 'compare_month_revenue', 'get_pending_payments', 'get_finance_summary']);
+const MEMBER_TOOLS = new Set(['search_members']);
 const MAX_CHAT_MESSAGE_LENGTH = 1000;
 
 export function canViewFinance(user) {
@@ -37,6 +39,9 @@ export const chat = asyncHandler(async (req, res) => {
   if (FINANCE_TOOLS.has(tool) && !canViewFinance(req.user)) {
     throw new AppError('Revenue and payment questions require payments or reports permission', 403);
   }
+  if (MEMBER_TOOLS.has(tool) && req.user.role !== 'owner' && !req.user.permissions?.members) {
+    throw new AppError('Member lookups require members permission', 403);
+  }
   if (!isGeminiConfigured()) throw new AppError(geminiUnavailableMessage(), 503);
 
   let conversation = conversationId
@@ -50,11 +55,12 @@ export const chat = asyncHandler(async (req, res) => {
     });
   }
 
-  const facts = await runTool(tool, req.gymId);
+  const facts = await runTool(tool, req.gymId, { question: message, canFinance: canViewFinance(req.user) });
 
   const prompt = `You are GymSmart AI, an assistant for a gym owner in Pakistan.
 Answer using ONLY the verified database facts below. Amounts are PKR.
-Never invent members, money, or attendance. If facts are empty, say so.
+Never invent members, money, or attendance. If facts are empty or no member matched, say so plainly.
+Dates in the facts are ISO timestamps; present them as readable dates (Pakistan time).
 Do not offer to change records. Keep the answer concise.
 
 User question: ${message}
@@ -174,6 +180,16 @@ export const insights = asyncHandler(async (req, res) => {
     openFollowUps: followUps,
     thisMonthRevenuePkr: revenueTrend[revenueTrend.length - 1]?.revenue || 0,
   };
+  // Calculated retention lists and rule-based next actions (not AI).
+  const retention = await retentionFacts(gymId);
+  const awaitingPayment = await Member.countDocuments({ gym: gymId, membershipStatus: 'pending_payment' });
+  Object.assign(facts, {
+    awaitingPayment,
+    inactive7To13Days: retention.counts.inactive7,
+    inactive14PlusDays: retention.counts.inactive14,
+    lapsedLast30Days: retention.counts.lapsedLast30Days,
+    reminderDrafts: retention.counts.reminderDrafts,
+  });
 
   let recommendations = null;
   let geminiError = null;
@@ -182,8 +198,10 @@ export const insights = asyncHandler(async (req, res) => {
       recommendations = await generateJson(`You advise small gyms in Pakistan.
 Using ONLY these verified facts, write:
 - summary: 2 sentences on current business health
-- recommendations: array of 4 short, practical actions (no invented numbers)
-Facts: ${JSON.stringify(facts)}`);
+- recommendations: array of 4 short, practical retention or revenue actions that follow from these numbers
+  (refer to the numbers given; never invent members, numbers, offers or prices)
+Facts: ${JSON.stringify(facts)}
+Already-calculated follow-ups: ${JSON.stringify(retention.actions)}`);
     } catch (e) {
       geminiError = e.message;
     }
@@ -195,7 +213,9 @@ Facts: ${JSON.stringify(facts)}`);
     facts,
     revenueTrend,
     attendanceTrend,
+    retention,
     recommendations,
+    recommendationsSource: recommendations ? 'gemini' : null,
     geminiConfigured: isGeminiConfigured(),
     geminiError,
   });

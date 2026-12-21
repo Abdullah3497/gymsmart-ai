@@ -28,6 +28,7 @@ const memberSchema = new mongoose.Schema(
     portalEnabled: { type: Boolean, default: false },
     portalPasswordHash: { type: String, select: false, default: '' },
     portalLastLoginAt: { type: Date, default: null },
+    portalTokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

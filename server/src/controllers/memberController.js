@@ -136,6 +136,12 @@ export const getMember = asyncHandler(async (req, res) => {
 });
 
 export const createMember = asyncHandler(async (req, res) => {
+  const populated = await createMemberFromInput(req, req.body || {});
+  res.status(201).json(populated);
+});
+
+/** Create a member (and optionally their first membership) for the signed-in workspace user. */
+export async function createMemberFromInput(req, body) {
   const {
     fullName,
     phone,
@@ -147,7 +153,7 @@ export const createMember = asyncHandler(async (req, res) => {
     method,
     photoUrl,
     portalPassword,
-  } = req.body;
+  } = body;
   if (!fullName || !phone) throw new AppError('Full name and phone are required', 400);
   if (portalPassword !== undefined && portalPassword !== '' && String(portalPassword).length < 8) {
     throw new AppError('Portal password must be at least 8 characters', 400);
@@ -164,7 +170,7 @@ export const createMember = asyncHandler(async (req, res) => {
       amountPaid: amountPaid === undefined ? 0 : amountPaid,
       method: method || 'cash',
       allowedMethods,
-      ...specialTerms(req.body),
+      ...specialTerms(body),
     });
   }
 
@@ -195,7 +201,7 @@ export const createMember = asyncHandler(async (req, res) => {
       method: method || 'cash',
       allowedMethods,
       actor: req.user,
-      ...specialTerms(req.body),
+      ...specialTerms(body),
     });
   }
 
@@ -204,9 +210,8 @@ export const createMember = asyncHandler(async (req, res) => {
     memberCode,
   });
 
-  const populated = await Member.findById(member._id).populate('currentPlan');
-  res.status(201).json(populated);
-});
+  return Member.findById(member._id).populate('currentPlan');
+}
 
 export const updateMember = asyncHandler(async (req, res) => {
   const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
@@ -350,6 +355,7 @@ export const setPortalAccess = asyncHandler(async (req, res) => {
       throw new AppError('Portal password must be at least 8 characters', 400);
     }
     member.portalPasswordHash = await bcrypt.hash(String(password), 10);
+    member.portalTokenVersion = (member.portalTokenVersion || 0) + 1;
   }
   if (portalEnabled !== undefined) {
     if (portalEnabled && !member.portalPasswordHash) {

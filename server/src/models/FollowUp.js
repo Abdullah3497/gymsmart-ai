@@ -8,6 +8,8 @@ const followUpSchema = new mongoose.Schema(
     type: { type: String, enum: ['renewal', 'payment'], default: 'renewal' },
     language: { type: String, enum: ['en', 'roman_urdu'], default: 'en' },
     generatedMessage: { type: String, default: '' },
+    // Set for drafts created by the daily expiry job; unique per gym so the job never duplicates.
+    autoKey: { type: String, default: null },
     editedMessage: { type: String, default: '' },
     status: {
       type: String,
@@ -22,6 +24,7 @@ const followUpSchema = new mongoose.Schema(
         'failed',
         'manual_review',
         'rejected',
+        'cancelled',
       ],
       default: 'draft',
       index: true,
@@ -49,5 +52,9 @@ const followUpSchema = new mongoose.Schema(
 );
 
 followUpSchema.index({ gym: 1, createdAt: -1 });
+followUpSchema.index(
+  { gym: 1, autoKey: 1 },
+  { unique: true, partialFilterExpression: { autoKey: { $type: 'string' } } }
+);
 
 export const FollowUp = mongoose.model('FollowUp', followUpSchema);

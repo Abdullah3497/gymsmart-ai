@@ -229,8 +229,10 @@ export const portalChangePassword = asyncHandler(async (req, res) => {
   if (!ok) throw new AppError('Current password is incorrect', 400);
 
   member.portalPasswordHash = await bcrypt.hash(String(newPassword), 10);
+  member.portalTokenVersion = (member.portalTokenVersion || 0) + 1; // sign out other sessions
   await member.save();
-  res.json({ message: 'Portal password updated' });
+  // This device stays signed in with a fresh token.
+  res.json({ message: 'Portal password updated', token: signMemberToken(member) });
 });
 
 export const portalPlans = asyncHandler(async (req, res) => {

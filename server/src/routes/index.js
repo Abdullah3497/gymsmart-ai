@@ -22,6 +22,7 @@ import * as chatwoot from '../controllers/chatwootController.js';
 import * as pub from '../controllers/publicController.js';
 import * as portal from '../controllers/portalController.js';
 import * as pos from '../controllers/posController.js';
+import * as reports from '../controllers/reportController.js';
 
 const router = Router();
 
@@ -93,6 +94,7 @@ router.get('/members/:id/eligibility', requireAuth, requireWorkspaceUser, requir
 
 router.get('/inquiries', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.listInquiries);
 router.patch('/inquiries/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.updateInquiryStatus);
+router.post('/inquiries/:id/convert', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.convertInquiry);
 
 router.post('/attendance/check-in', requireAuth, requireWorkspaceUser, requirePermission('attendance'), attendance.checkIn);
 router.post('/attendance/:id/check-out', requireAuth, requireWorkspaceUser, requirePermission('attendance'), attendance.checkOut);
@@ -120,6 +122,8 @@ router.post('/renewals/generate', requireAuth, requireWorkspaceUser, requirePerm
 router.post('/renewals/follow-ups/:id/approve', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.approveFollowUp);
 router.post('/renewals/follow-ups/:id/reject', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.rejectFollowUp);
 router.patch('/renewals/follow-ups/:id', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.updateFollowUp);
+router.post('/renewals/outbox/:id/cancel', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.cancelOutboxMessage);
+router.post('/renewals/run-expiry-check', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.runExpiryCheck);
 router.post('/renewals/requests/:id/approve', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.approveRenewalRequest);
 router.post('/renewals/requests/:id/reject', requireAuth, requireWorkspaceUser, requirePermission('renewals'), renewals.rejectRenewalRequest);
 
@@ -183,6 +187,18 @@ router.post(
   requirePermission('renewals'),
   chatwoot.retryOutboundSync
 );
+
+router.get('/reports/finance', requireAuth, requireWorkspaceUser, requirePermission('reports'), reports.finance);
+router.get('/exports/members.csv', requireAuth, requireWorkspaceUser, requirePermission('members'), reports.exportMembers);
+router.get('/exports/payments.csv', requireAuth, requireWorkspaceUser, requirePermission('payments'), reports.exportPayments);
+router.get('/exports/attendance.csv', requireAuth, requireWorkspaceUser, requirePermission('attendance'), reports.exportAttendance);
+router.get('/exports/finance.csv', requireAuth, requireWorkspaceUser, requirePermission('reports'), reports.exportFinance);
+router.get('/expenses', requireAuth, requireWorkspaceUser, requirePermission('payments'), reports.listExpenses);
+router.post('/expenses', requireAuth, requireWorkspaceUser, requirePermission('payments'), reports.createExpense);
+router.post('/expenses/:id/void', requireAuth, requireWorkspaceUser, requireRole('owner'), reports.voidExpense);
+router.get('/notifications', requireAuth, requireWorkspaceUser, reports.listNotifications);
+router.post('/notifications/read-all', requireAuth, requireWorkspaceUser, reports.readAllNotifications);
+router.post('/notifications/:id/read', requireAuth, requireWorkspaceUser, reports.readNotification);
 
 router.get('/staff', requireAuth, requireWorkspaceUser, requireRole('owner'), staff.listStaff);
 router.post('/staff', requireAuth, requireWorkspaceUser, requireRole('owner'), staff.createStaff);

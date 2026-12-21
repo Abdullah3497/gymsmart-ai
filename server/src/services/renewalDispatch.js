@@ -10,6 +10,7 @@ const OUTBOUND_TRANSITIONS = {
   failed: ['queued'],
   manual_review: ['sent', 'delivered', 'failed'],
   delivered: [],
+  cancelled: [],
 };
 
 function conflict(message) {

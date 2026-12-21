@@ -11,6 +11,7 @@ const operatorActionSchema = new mongoose.Schema(
         'manual_review',
         'n8n_manual_retry',
         'waha_manual_retry',
+        'cancelled',
       ],
       required: true,
     },
@@ -48,7 +49,7 @@ const outboundMessageSchema = new mongoose.Schema(
     n8nLastError: { type: String, default: '' },
     status: {
       type: String,
-      enum: ['queued', 'processing', 'sending', 'sent', 'delivered', 'failed', 'manual_review'],
+      enum: ['queued', 'processing', 'sending', 'sent', 'delivered', 'failed', 'manual_review', 'cancelled'],
       default: 'queued',
       index: true,
     },

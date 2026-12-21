@@ -75,6 +75,7 @@ export const updateStaff = asyncHandler(async (req, res) => {
   if (password !== undefined && password !== '') {
     if (String(password).length < 8) throw new AppError('Password must be at least 8 characters', 400);
     staff.passwordHash = await bcrypt.hash(String(password), 10);
+    staff.tokenVersion = (staff.tokenVersion || 0) + 1; // sign out existing sessions
   }
   if (isActive !== undefined) {
     if (staff.role === 'owner') throw new AppError('Owner accounts cannot be deactivated here', 400);

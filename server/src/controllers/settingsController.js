@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Gym, User } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { sanitizeUser } from '../middleware/auth.js';
+import { signToken, sanitizeUser } from '../middleware/auth.js';
 import { encryptIntegrationSecret } from '../utils/integrationSecrets.js';
 import { slugify } from '../services/gymSlug.js';
 
@@ -231,6 +231,8 @@ export const changePassword = asyncHandler(async (req, res) => {
   const ok = await req.user.comparePassword(currentPassword);
   if (!ok) throw new AppError('Current password is incorrect', 400);
   req.user.passwordHash = await bcrypt.hash(newPassword, 10);
+  req.user.tokenVersion = (req.user.tokenVersion || 0) + 1; // sign out every other session
   await req.user.save();
-  res.json({ message: 'Password updated' });
+  // This device stays signed in with a fresh token.
+  res.json({ message: 'Password updated', token: signToken(req.user) });
 });

@@ -5,7 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 
 export function signToken(user) {
   return jwt.sign(
-    { sub: user._id.toString(), gym: user.gym.toString(), role: user.role },
+    { sub: user._id.toString(), gym: user.gym.toString(), role: user.role, tv: user.tokenVersion || 0 },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
@@ -13,7 +13,7 @@ export function signToken(user) {
 
 export function signMemberToken(member) {
   return jwt.sign(
-    { sub: member._id.toString(), gym: member.gym.toString(), role: 'member' },
+    { sub: member._id.toString(), gym: member.gym.toString(), role: 'member', tv: member.portalTokenVersion || 0 },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
@@ -30,6 +30,10 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     if (!member || !member.portalEnabled || member.membershipStatus === 'archived') {
       throw new AppError('Member portal access is inactive or not found', 401);
     }
+    // Tokens issued before the last password change are no longer valid (missing tv = 0).
+    if ((payload.tv || 0) !== (member.portalTokenVersion || 0)) {
+      throw new AppError('Your session has ended. Please sign in again.', 401);
+    }
     req.member = member;
     req.gymId = member.gym;
     req.authRole = 'member';
@@ -38,6 +42,9 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
 
   const user = await User.findById(payload.sub).select('+passwordHash');
   if (!user || !user.isActive) throw new AppError('Account is inactive or not found', 401);
+  if ((payload.tv || 0) !== (user.tokenVersion || 0)) {
+    throw new AppError('Your session has ended. Please sign in again.', 401);
+  }
 
   req.user = user;
   req.gymId = user.gym;

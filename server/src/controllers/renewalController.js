@@ -7,6 +7,7 @@ import { logActivity } from '../services/activity.js';
 import { createMembershipForMember, expiryBuckets, syncExpiredMemberships } from '../services/membershipService.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { gymDateKey, startOfGymDay } from '../utils/dates.js';
+import { runDailyJobsForGym } from '../services/dailyJobs.js';
 import { approveFollowUp as approveFollowUpRecord, rejectFollowUp as rejectFollowUpRecord, transitionOutboundMessage } from '../services/renewalDispatch.js';
 
 export const renewalDashboard = asyncHandler(async (req, res) => {
@@ -198,6 +199,47 @@ async function preferredStartIfFree(gymId, memberId, preferred) {
   });
   return overlap ? undefined : preferred;
 }
+
+/**
+ * Cancel an approved reminder that never reached WhatsApp (still queued or failed before sending).
+ * Anything that may have been sent is refused; the record and its history are kept.
+ */
+export const cancelOutboxMessage = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new AppError('Outbound message not found', 404);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+  if (reason.length < 3) throw new AppError('A reason is required to cancel a reminder', 400);
+  const outbound = await OutboundMessage.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      gym: req.gymId,
+      status: { $in: ['queued', 'failed'] },
+      sendingAt: null,
+      providerMessageId: '',
+    },
+    {
+      $set: { status: 'cancelled', n8nNextAttemptAt: null, sendNextAttemptAt: null },
+      $push: { operatorHistory: { action: 'cancelled', actor: req.user._id, occurredAt: new Date(), note: reason } },
+    },
+    { returnDocument: 'after' }
+  );
+  if (!outbound) {
+    const exists = await OutboundMessage.exists({ _id: req.params.id, gym: req.gymId });
+    throw new AppError(
+      exists ? 'Only reminders that never reached WhatsApp (queued or failed) can be cancelled' : 'Outbound message not found',
+      exists ? 409 : 404
+    );
+  }
+  await FollowUp.updateOne({ _id: outbound.followUp, gym: req.gymId }, { $set: { status: 'cancelled' } });
+  await logActivity(req.gymId, req.user._id, 'Cancelled unsent reminder', 'OutboundMessage', outbound._id, { reason });
+  res.json(outbound);
+});
+
+/** Run today's expiry check and reminder drafting now (normally automatic once a day). */
+export const runExpiryCheck = asyncHandler(async (req, res) => {
+  const result = await runDailyJobsForGym(req.gymId);
+  await logActivity(req.gymId, req.user._id, 'Ran expiry check', 'Gym', req.gymId, result);
+  res.json(result);
+});
 
 export const approveRenewalRequest = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new AppError('Renewal request not found', 404);
