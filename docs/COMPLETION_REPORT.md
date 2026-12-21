@@ -85,8 +85,8 @@ Good, and kept as-is:
   optimistic concurrency.
 
 Remaining recommendations (not changed; each is a product or architecture decision):
-- JWTs live in `localStorage` for 7 days and are not revoked when a password changes. Consider shorter expiry, or
-  httpOnly cookies with a token version.
+- JWTs live in `localStorage` for 7 days. Resolved in part: a password change now revokes older tokens (token version).
+  httpOnly cookies remain an option.
 - Portal login returns 403 "not enabled" vs 401 "invalid", which reveals whether a member ID or phone exists.
 - Owners can switch their own `subscriptionPlan` (there is no billing).
 - `server/src/index.js` hard-codes Google DNS (`8.8.8.8`) for SRV lookups. This works for Atlas but overrides the host's
@@ -104,11 +104,9 @@ Remaining recommendations (not changed; each is a product or architecture decisi
 
 1. WhatsApp is live-verified in both directions on the intended signed-dispatch path. Before production: run WAHA, n8n and
    GymSmart over HTTPS or a private network, pin image versions, and pair WAHA with the gym's own business number.
-2. Manual browser and responsive testing on real devices; no browser automation was available.
-3. No n8n workflow export in the repo.
-4. Security recommendations in §5.
-5. A stale partial download (~164 MB) remains at `%USERPROFILE%\.cache\mongodb-binaries`. It's safe to delete; tests no
-   longer use that folder.
+2. Testing on real phones. Browser automation (headless Edge) covered the gym workspace and every member-portal tab,
+   including a 390 px phone-sized layout.
+3. Security recommendations in §5.
 
 ## 8. Production deployment
 
@@ -177,11 +175,12 @@ Commits `e6edbb8`, `e9f1569`, `a8a4748` and `589f3a4` on `production-readiness` 
 ### Data changes on the live database (approved)
 - 3 open memberships that were active with no payment were marked "activated on credit" (reason: "Active before payment rules"), so they stay active and their balance still shows as outstanding.
 - 2 reminders to GS-0005, stuck in the queue since 21 Dec and never sent, were cancelled.
-- Backup: `C:/Users/msn/gymsmart-backups/backup-2026-12-22-legacy-and-outbox.json`.
+- A backup was taken before each change; the owner later deleted the backups.
 - The dev API reloads automatically, so the daily job also ran on the live database on 22 Dec. It created 1 reminder draft (not sent) and 3 notifications.
 
 ### Still open
-- ~~Public storefront email~~ resolved: new gyms start with a blank public contact email (commit after 5c392c5). Existing gyms keep whatever they have.
+- ~~Public storefront email~~ resolved: new gyms start with a blank public contact email (commit ebdd62e). Existing gyms whose public email matched the owner's login email were cleared.
+- Development and test gyms were removed from the live database; only the real gym remains.
 - Staff takeover in Chatwoot: LIVE-VERIFIED 2026-12-22 (AI answered while assigned; staff reply reassigned conversation 4 to the staff member; the next member message was skipped by the AI).
 - Gemini: LIVE-VERIFIED 2026-12-22 (Insights recommendations and all four assistant tools against real data).
 - **Run in a real browser against your own data:** freeze, void and refund all passed against seeded test data only.

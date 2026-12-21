@@ -14,17 +14,17 @@ This is a university Web Technologies project implemented as a commercial-style 
 
 ### Prerequisites
 
-1. [Node.js 20 LTS](https://nodejs.org/)
+1. [Node.js](https://nodejs.org/) 20.19 or newer (developed and tested on Node.js 26)
 2. [MongoDB Community Server](https://www.mongodb.com/try/download/community) running locally  
    Default URI: `mongodb://127.0.0.1:27017`
 3. Optional: a [Google Gemini API key](https://aistudio.google.com/) for reminder drafts, assistant, and insight summaries. All other features work without it.
 
 ### 1. Backend
 
-Open **Command Prompt** or **PowerShell**:
+Open **Command Prompt** or **PowerShell** in the folder where you cloned this repository:
 
 ```bat
-cd "C:\Users\msn\Desktop\web project gym\server"
+cd server
 copy .env.example .env
 ```
 
@@ -48,8 +48,10 @@ API: `http://localhost:5000/api/health`
 
 ### 2. Frontend (second terminal)
 
+From the repository folder:
+
 ```bat
-cd "C:\Users\msn\Desktop\web project gym\client"
+cd client
 copy .env.example .env
 npm install
 npm run dev
