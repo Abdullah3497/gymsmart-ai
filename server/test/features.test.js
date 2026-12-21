@@ -455,3 +455,56 @@ test('a new gym does not publish the owner login email; a contact email set in S
   const after = await request(`/public/gyms/${gym.slug}`);
   assert.ok(JSON.stringify(after.data).includes('frontdesk@gym.test'));
 });
+
+test('member portal explains frozen, unpaid and not-yet-started memberships and returns receipt details', async () => {
+  const owner = await registerOwnerFull();
+  const token = owner.token;
+  const plan = await createPlan(token, { pricePkr: 3000, durationDays: 30 });
+  const slug = (await Gym.findById(owner.gym._id)).slug;
+  async function portalFor(fields) {
+    const created = await addMember(token, { planId: plan._id, method: 'cash', ...fields });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    await request(`/members/${created.data._id}/portal-access`, { method: 'POST', token, body: { portalEnabled: true, password: 'MemberPass123!' } });
+    const login = await request('/portal/login', { method: 'POST', body: { gymSlug: slug, identifier: created.data.memberCode, password: 'MemberPass123!' } });
+    assert.equal(login.response.status, 200);
+    return { member: created.data, memberToken: login.data.token };
+  }
+
+  const unpaid = await portalFor({ amountPaid: 0 });
+  const unpaidMe = await request('/portal/me', { token: unpaid.memberToken });
+  assert.equal(unpaidMe.data.expiryAlert.level, 'pending');
+  assert.match(unpaidMe.data.expiryAlert.message, /awaiting payment of PKR 3,000/);
+
+  const later = await portalFor({ amountPaid: 3000, membershipStartDate: dayKey(addGymDays(new Date(), 5)) });
+  const laterMe = await request('/portal/me', { token: later.memberToken });
+  assert.equal(laterMe.data.expiryAlert.level, 'scheduled');
+  assert.match(laterMe.data.expiryAlert.message, /starts on/);
+
+  const frozen = await portalFor({ amountPaid: 3000 });
+  const freeze = await request(`/members/${frozen.member._id}/freeze`, {
+    method: 'POST',
+    token,
+    body: { startDate: dayKey(new Date()), endDate: dayKey(addGymDays(new Date(), 3)), reason: 'Private medical reason' },
+  });
+  assert.equal(freeze.response.status, 201, JSON.stringify(freeze.data));
+  const frozenMe = await request('/portal/me', { token: frozen.memberToken });
+  assert.equal(frozenMe.data.expiryAlert.level, 'frozen');
+  assert.match(frozenMe.data.expiryAlert.message, /frozen from .* now ends on/);
+  assert.equal(JSON.stringify(frozenMe.data).includes('Private medical reason'), false, 'freeze reason stays staff-only');
+  const freezes = frozenMe.data.membershipBalances[0].membership.freezes;
+  assert.equal(freezes.length, 1);
+  assert.equal(freezes[0].days, 4);
+
+  // Receipt details: receipt number and the membership's period and balance, no staff-only fields.
+  const receipt = frozenMe.data.payments[0];
+  assert.match(receipt.receiptNo, /^RCP-\d{6}$/);
+  assert.ok(receipt.membership.startDate && receipt.membership.endDate);
+  assert.equal(receipt.membership.paidTotalMinor, 300000);
+  assert.equal('recordedBy' in receipt, false);
+  const portalPayments = await request('/portal/payments', { token: frozen.memberToken });
+  assert.equal(portalPayments.data.payments[0].membership.paidTotalMinor, 300000);
+
+  // An active member with nothing special keeps the normal message.
+  const normal = await portalFor({ amountPaid: 3000 });
+  assert.equal((await request('/portal/me', { token: normal.memberToken })).data.expiryAlert.level, 'ok');
+});

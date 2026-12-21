@@ -14,7 +14,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sanitizeMember, signMemberToken } from '../middleware/auth.js';
 import { escapeRegex } from '../middleware/validate.js';
 import { assertPhoneAvailable } from '../utils/memberPhone.js';
-import { syncExpiredMemberships } from '../services/membershipService.js';
+import { activeFreeze, syncExpiredMemberships } from '../services/membershipService.js';
 import { notify } from '../services/notifications.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { startOfGymDay } from '../utils/dates.js';
@@ -38,6 +38,55 @@ function publicGymForPortal(gym) {
     logoUrl: gym.logoUrl || '',
     paymentMethods: gym.paymentMethods?.length ? gym.paymentMethods : PAYMENT_METHODS,
   };
+}
+
+const portalDate = (d) =>
+  new Date(d).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Karachi' });
+
+/**
+ * The banner at the top of the member portal. Explains frozen, unpaid and not-yet-started
+ * memberships (and why check-in is blocked), then falls back to the expiry countdown.
+ */
+export function buildPortalAlert(member, memberships = [], currentBalance = null, today = startOfGymDay()) {
+  const open = memberships.filter((m) => m.status !== 'cancelled');
+  const active = open.find((m) => m.status === 'active');
+  const freeze = active && activeFreeze(active, today);
+  if (freeze) {
+    return {
+      level: 'frozen',
+      daysRemaining: null,
+      message: `Your membership is frozen from ${portalDate(freeze.startDate)} to ${portalDate(freeze.endDate)}. Check-in is paused, and your membership now ends on ${portalDate(member.membershipExpiryDate || active.endDate)}.`,
+    };
+  }
+  if (!active && member.membershipStatus === 'pending_payment') {
+    const due = currentBalance?.remainingBalance;
+    return {
+      level: 'pending',
+      daysRemaining: null,
+      message: `Your membership is awaiting payment${due ? ` of PKR ${Number(due).toLocaleString('en-PK')}` : ''}. It starts once paid at the front desk; check-in is not available until then.`,
+    };
+  }
+  const scheduled = open
+    .filter((m) => m.status === 'scheduled')
+    .sort((a, b) => a.startDate - b.startDate)[0];
+  if (!active && scheduled) {
+    return {
+      level: 'scheduled',
+      daysRemaining: null,
+      message: `Your membership starts on ${portalDate(scheduled.startDate)}. You can check in from that day.`,
+    };
+  }
+  const base = buildExpiryAlert(member);
+  if (active && base.level === 'ok') {
+    const upcoming = (active.freezes || [])
+      .filter((f) => !f.cancelledAt && f.startDate > today)
+      .sort((a, b) => a.startDate - b.startDate)[0];
+    const notes = [];
+    if (scheduled) notes.push(`Your renewal is paid and starts on ${portalDate(scheduled.startDate)}.`);
+    if (upcoming) notes.push(`A freeze is planned from ${portalDate(upcoming.startDate)} to ${portalDate(upcoming.endDate)}.`);
+    if (notes.length) return { ...base, message: `${base.message} ${notes.join(' ')}` };
+  }
+  return base;
 }
 
 function buildExpiryAlert(member) {
@@ -152,6 +201,7 @@ export const portalMe = asyncHandler(async (req, res) => {
     Payment.find({ gym: req.gymId, member: req.member._id })
       .select(PORTAL_PAYMENT_FIELDS)
       .populate('plan', 'name')
+      .populate('membership', 'pricePkr startDate endDate paidTotalMinor discountPkr complimentary')
       .sort({ paidAt: -1 }),
     Attendance.find({ gym: req.gymId, member: req.member._id }).sort({ checkInAt: -1 }).limit(30),
     RenewalRequest.find({ gym: req.gymId, member: req.member._id })
@@ -176,7 +226,7 @@ export const portalMe = asyncHandler(async (req, res) => {
   res.json({
     member: sanitizeMember(member),
     gym: publicGymForPortal(gym),
-    expiryAlert: buildExpiryAlert(member),
+    expiryAlert: buildPortalAlert(member, memberships, currentBalance),
     currentBalance,
     outstandingTotal,
     membershipBalances,
@@ -272,7 +322,7 @@ export const portalPayments = asyncHandler(async (req, res) => {
     Payment.find({ gym: req.gymId, member: req.member._id })
       .select(PORTAL_PAYMENT_FIELDS)
       .populate('plan', 'name')
-      .populate('membership', 'pricePkr startDate endDate')
+      .populate('membership', 'pricePkr startDate endDate paidTotalMinor discountPkr complimentary')
       .sort({ paidAt: -1 }),
   ]);
   const membershipBalances = buildMembershipBalances(memberships, payments);

@@ -4,6 +4,8 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarCheck,
+  Printer,
+  Snowflake,
   Check,
   CreditCard,
   LogOut,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import portalApi from '../api/portalClient.js';
+import ReceiptModal from '../components/ReceiptModal.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import {
   Badge,
@@ -59,6 +62,7 @@ export default function PortalDashboard() {
     notes: '',
   });
   const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState(null);
 
   async function load() {
     if (!localStorage.getItem('gs_portal_token')) return null;
@@ -117,6 +121,9 @@ export default function PortalDashboard() {
     today: 'border-amber-300 bg-amber-50 text-amber-900',
     soon: 'border-amber-200 bg-amber-50 text-amber-900',
     ok: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    frozen: 'border-sky-200 bg-sky-50 text-sky-900',
+    pending: 'border-amber-300 bg-amber-50 text-amber-900',
+    scheduled: 'border-teal-200 bg-teal-50 text-teal-900',
   };
 
   return (
@@ -174,10 +181,10 @@ export default function PortalDashboard() {
         {expiryAlert && (
           <div className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${alertStyles[expiryAlert.level]}`}>
             <div className="flex items-center gap-2.5">
-              <AlertTriangle size={18} className="shrink-0" />
+              {expiryAlert.level === 'frozen' ? <Snowflake size={18} className="shrink-0" /> : <AlertTriangle size={18} className="shrink-0" />}
               <span>{expiryAlert.message}</span>
             </div>
-            {expiryAlert.level !== 'ok' && (
+            {['expired', 'today', 'soon'].includes(expiryAlert.level) && (
               <Button variant="secondary" onClick={() => setTab('renew')}>
                 Renew now
               </Button>
@@ -193,7 +200,13 @@ export default function PortalDashboard() {
                 <p className="mt-1 font-display text-2xl">{member.currentPlan?.name || 'No active plan'}</p>
                 <div className="mt-2 flex items-center gap-2">
                   <StatusBadge status={member.membershipStatus} />
-                  <span className="text-xs text-slate-500">Expires {formatDate(member.membershipExpiryDate)}</span>
+                  <span className="text-xs text-slate-500">
+                    {member.membershipStatus === 'pending_payment'
+                      ? 'Starts once paid'
+                      : member.membershipStatus === 'scheduled'
+                        ? `Starts ${formatDate(member.membershipStartDate)}`
+                        : `Expires ${formatDate(member.membershipExpiryDate)}`}
+                  </span>
                 </div>
               </Card>
 
@@ -302,7 +315,7 @@ export default function PortalDashboard() {
                         <div>
                           <p className="font-medium">{pkr(p.amountPaid)}</p>
                           <p className="text-xs text-slate-500">
-                            {p.method} · {formatDate(p.paidAt)}
+                            {statusLabel(p.method)} · {formatDate(p.paidAt)}
                           </p>
                         </div>
                         <StatusBadge status={p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status} />
@@ -324,9 +337,9 @@ export default function PortalDashboard() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {attendance.map((a) => (
                   <div key={a._id} className="rounded-xl border border-slate-100 px-4 py-3 text-sm dark:border-slate-800">
-                    <p className="font-medium">Check-in: {new Date(a.checkInAt).toLocaleString('en-PK')}</p>
+                    <p className="font-medium">Check-in: {new Date(a.checkInAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}</p>
                     <p className="text-xs text-slate-500">
-                      {a.checkOutAt ? `Check-out: ${new Date(a.checkOutAt).toLocaleString('en-PK')}` : 'No check-out recorded'}
+                      {a.checkOutAt ? `Check-out: ${new Date(a.checkOutAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}` : 'No check-out recorded'}
                     </p>
                   </div>
                 ))}
@@ -350,6 +363,13 @@ export default function PortalDashboard() {
                         <p className="text-xs text-slate-500">
                           {formatDate(b.membership.startDate)} – {formatDate(b.membership.endDate)}
                         </p>
+                        {(b.membership.freezes || [])
+                          .filter((f) => !f.cancelledAt)
+                          .map((f) => (
+                            <p key={f._id} className="mt-0.5 flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300">
+                              <Snowflake size={12} aria-hidden="true" /> Frozen {formatDate(f.startDate)} – {formatDate(f.endDate)} ({f.days} day{f.days === 1 ? '' : 's'} added)
+                            </p>
+                          ))}
                       </div>
                       <div className="text-right">
                         <p>
@@ -379,6 +399,7 @@ export default function PortalDashboard() {
                       <th>Method</th>
                       <th>Status</th>
                       <th>Notes</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
@@ -391,6 +412,11 @@ export default function PortalDashboard() {
                         <td>{statusLabel(p.method)}</td>
                         <td><StatusBadge status={p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status} /></td>
                         <td className="text-xs text-slate-500">{p.notes || '—'}</td>
+                        <td className="py-2 text-right">
+                          <Button variant="secondary" className="px-3 py-1.5" onClick={() => setReceipt(p)} aria-label={`Receipt ${p.receiptNo || ''}`}>
+                            <Printer size={13} /> Receipt
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -621,6 +647,7 @@ export default function PortalDashboard() {
           </div>
         )}
       </main>
+      <ReceiptModal receipt={receipt} gym={gym} member={member} onClose={() => setReceipt(null)} />
     </div>
   );
 }
