@@ -6,7 +6,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 
 | Suite | Kind | Command | Result |
 | --- | --- | --- | --- |
-| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **72 / 72 pass** (55 existing + 17 new) |
+| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **76 / 76 pass** (55 existing + 21 new) |
 | Backend under UTC host timezone | Automated | `TZ=UTC npm test` | **66 / 66 pass** (run before the last 2 tests were added) |
 | Local end-to-end | Local integration: real API process, MongoDB replica set, local n8n/WAHA stand-ins | `cd server && npm run e2e` | **27 / 27 checks pass** |
 | Frontend components | Automated (Vitest + Testing Library) | `cd client && npm test` | **8 / 8 pass** |
@@ -70,7 +70,7 @@ Verified through automated API tests and the end-to-end run, not by clicking thr
 | Integration | Status | What is needed |
 | --- | --- | --- |
 | **Gemini** | ✅ Live-verified (valid key works; invalid-key, quota, timeout and outage handling tested) | Consider a stable model instead of `gemini-3-flash-preview` for production |
-| **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): contacts synced, renewal private notes created, signed webhook accepted, and a live WhatsApp reply delivered into the member's conversation | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Chatwoot allows a phone number on only one contact per account; GymSmart now falls back to saving the contact without the phone |
+| **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): contacts synced, renewal private notes, signed webhooks, member WhatsApp replies delivered into the conversation, **staff replies typed in Chatwoot delivered to the member's WhatsApp** (sent once), and the optional **AI auto-reply** (Gemini) answering two member messages on WhatsApp and in Chatwoot without re-sending its own echoes (2026-12-21) | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). The webhook must include `message_created` |
 | **WAHA** | ✅ Live-verified both ways on 2026-12-21. **Outbound (final path):** approved reminder → GymSmart event → n8n signed-dispatch workflow (`docs/n8n/gymsmart-renewals-signed-dispatch.json`, verifies GymSmart's HMAC, holds no WAHA credentials) → GymSmart `/api/integrations/n8n/dispatch` → WAHA Core `default` session via single-gym mode (201) → `message.ack` webhook back to GymSmart; received on a separate test phone. **Inbound:** reply from the test phone → WAHA webhook → GymSmart (`@lid` sender resolved through WAHA) → Chatwoot conversation. Fixes found by live testing: `@lid` resolution, unique member phone numbers, Chatwoot phone-conflict fallback and failed-reply recovery, numeric dispatch timestamp in the workflow; n8n container needs `NODE_FUNCTION_ALLOW_BUILTIN=crypto` | Production: HTTPS between services, pinned WAHA/n8n image versions |
 | **n8n** | ⏸ Verified against a local protocol stand-in only | Running n8n with a workflow that verifies the GymSmart HMAC and calls the signed dispatch (the repo has no workflow export yet) |
 
