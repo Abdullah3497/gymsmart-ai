@@ -2827,3 +2827,40 @@ test('Chatwoot contact sync saves the contact without its phone when Chatwoot re
     await chatwoot.close();
   }
 });
+
+test('renewing a member records "renewed" as the outcome of their open renewal reminders', async () => {
+  const owner = await registerOwner('Outcome Gym Owner');
+  const plan = await createPlan(owner.token);
+  const member = await createMember(owner.token, { fullName: 'Renewing Member' });
+  const other = await createMember(owner.token, { fullName: 'Other Member' });
+  const reminder = (memberId, fields) =>
+    FollowUp.create({ gym: owner.gym._id, member: memberId, generatedMessage: 'Please renew', ...fields });
+  const [delivered, draft, rejected, declined, otherMember] = await Promise.all([
+    reminder(member._id, { status: 'delivered' }),
+    reminder(member._id, { status: 'draft' }),
+    reminder(member._id, { status: 'rejected' }),
+    reminder(member._id, { status: 'sent', outcome: 'declined' }),
+    reminder(other._id, { status: 'delivered' }),
+  ]);
+
+  // A backdated membership that is already over is not a renewal.
+  const backdated = await request(`/members/${member._id}/renew`, {
+    method: 'POST',
+    token: owner.token,
+    body: { planId: plan._id, startDate: '2020-01-01', amountPaid: 0, method: 'cash' },
+  });
+  assert.equal(backdated.response.status, 200);
+  assert.equal((await FollowUp.findById(delivered._id)).outcome, 'pending');
+
+  const renewed = await request(`/members/${member._id}/renew`, {
+    method: 'POST',
+    token: owner.token,
+    body: { planId: plan._id, amountPaid: 0, method: 'cash' },
+  });
+  assert.equal(renewed.response.status, 200);
+  assert.equal((await FollowUp.findById(delivered._id)).outcome, 'renewed');
+  assert.equal((await FollowUp.findById(draft._id)).outcome, 'renewed');
+  assert.equal((await FollowUp.findById(rejected._id)).outcome, 'pending', 'rejected drafts untouched');
+  assert.equal((await FollowUp.findById(declined._id)).outcome, 'declined', 'existing outcomes kept');
+  assert.equal((await FollowUp.findById(otherMember._id)).outcome, 'pending', 'other members untouched');
+});

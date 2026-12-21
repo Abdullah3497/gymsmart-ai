@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Gym, Member, Membership, MembershipPlan, Payment } from '../models/index.js';
+import { FollowUp, Gym, Member, Membership, MembershipPlan, Payment } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { addGymDays, startOfGymDay } from '../utils/dates.js';
 import { derivePaymentStatus, toMinorUnits, validateInitialPayment } from './paymentLedger.js';
@@ -170,6 +170,15 @@ export async function createMembershipForMember({
   member.membershipStatus = membership.status === 'active' ? 'active' : 'expired';
   member.paymentStatus = paymentStatus;
   await member.save();
+
+  // A current membership answers any open renewal reminders: record their outcome as renewed.
+  // Rejected drafts and reminders that already have an outcome are left as they are.
+  if (membership.status === 'active') {
+    await FollowUp.updateMany(
+      { gym: gymId, member: member._id, outcome: 'pending', status: { $ne: 'rejected' } },
+      { $set: { outcome: 'renewed' } }
+    );
+  }
 
   return { membership, payment, plan };
 }
