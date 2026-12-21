@@ -15,13 +15,15 @@ returned to the browser after saving.
 
 **Replies to WhatsApp:** when staff post a normal (non-private) reply in a member's conversation, GymSmart sends it to the member on WhatsApp through WAHA, exactly once even if Chatwoot repeats the webhook. Private notes stay internal. Bot messages and GymSmart's own posts (tagged `source_id` `gymsmart-…` / `content_attributes.gymsmart_ai`) are never re-sent. A failed send is not retried automatically, because a timeout may still have delivered it; instead GymSmart adds a private note saying the member did not receive the reply.
 
-**AI auto-reply (optional, off by default):** an owner can enable it under Settings → WhatsApp replies. When a member's WhatsApp message reaches Chatwoot, Gemini drafts a short reply. It sees only the gym's public details, active plans, that member's own membership, and the recent conversation. It waits until the member has been quiet for 20 seconds and answers quick back-to-back messages in one reply. GymSmart sends the reply to WhatsApp and posts it in the conversation. Payments, refunds, freezes, complaints, injuries, and anything it cannot answer are handed to staff with a private note. It stays quiet:
-- while the conversation is **assigned to an agent** in Chatwoot. This is how staff take over: assign the conversation to yourself, and unassign it to hand back to the AI. Turn off **auto-assignment** on the Chatwoot inbox (Inbox settings → Collaborators), or every new conversation is assigned and the AI never replies.
-- for 12 hours after a staff reply
-- for messages older than 10 minutes (for example, ones replayed after an outage)
-- after 5 AI replies to the same member in an hour
-- for archived members
-- when Gemini is unavailable
+**AI auto-reply (optional, off by default):** an owner can enable it under Settings → WhatsApp replies. When a member's WhatsApp message reaches Chatwoot, Gemini drafts a short reply. It sees only the gym's public details, active plans, that member's own membership, and the recent conversation. It waits until the member has been quiet for 20 seconds and answers quick back-to-back messages in one reply. GymSmart sends the reply to WhatsApp and posts it in the conversation. Payments, refunds, freezes, complaints, injuries, and anything it cannot answer are handed to staff with a private note. It is only for gym questions; it politely declines unrelated topics.
+
+**Taking over:** when staff reply manually in a conversation, the AI stops answering in that conversation, with no time limit. When you are done, click **Resolve** in Chatwoot. The member's next message opens a new conversation, and the AI answers again.
+
+It also never answers:
+- messages older than 10 minutes (for example, ones replayed after an outage)
+- more than 5 times per member in an hour
+- archived members
+- when Gemini is unavailable (nothing is sent)
 
 The Chatwoot webhook must include the **Message created** event for both features.
 

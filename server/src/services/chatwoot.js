@@ -489,7 +489,25 @@ async function mapConversation({ config, contact, member, gymId, fetchImpl }) {
       inboxId: config.inboxId,
       status: { $in: ['open', 'pending'] },
     }).sort({ lastMessageAt: -1 });
-    if (mapped) return mapped;
+    if (mapped) {
+      // Staff may have resolved it in Chatwoot since; a resolved conversation is closed and the
+      // member's next message starts a new one (which also hands the member back to the AI).
+      let liveStatus = '';
+      try {
+        const live = responseObject(
+          await chatwootRequest(
+            config,
+            accountPath(config, `/conversations/${encodeURIComponent(mapped.conversationId)}`),
+            { fetchImpl }
+          )
+        );
+        liveStatus = String(live.status || '').toLowerCase();
+      } catch {
+        return mapped; // cannot check right now: keep using the known conversation
+      }
+      if (!['resolved', 'snoozed'].includes(liveStatus)) return mapped;
+      await ChatwootConversation.updateOne({ _id: mapped._id }, { $set: { status: liveStatus } });
+    }
 
     const result = await chatwootRequest(
       config,
@@ -1069,28 +1087,11 @@ async function markAutoReply(messageIds, gymId, status, reason) {
   return reason || status;
 }
 
-// Staff take over a conversation by assigning it to an agent (or bot) in Chatwoot.
-async function conversationIsAssigned(config, conversationId, fetchImpl) {
-  const result = await chatwootRequest(
-    config,
-    accountPath(config, `/conversations/${encodeURIComponent(conversationId)}`),
-    { fetchImpl }
-  );
-  const conversation = responseObject(result);
-  const meta = objectValue(conversation.meta);
-  return Boolean(
-    objectValue(meta.assignee).id ||
-      meta.assignee_type ||
-      conversation.assignee_id ||
-      objectValue(conversation.assignee).id
-  );
-}
-
 /**
  * AI auto-reply to a member's unanswered WhatsApp messages (already synced to Chatwoot), answered
- * together in one reply. Only runs when the gym owner enabled it. Stays quiet when the conversation
- * is assigned to an agent in Chatwoot (staff took over), staff replied recently, the member already
- * got several AI replies this hour, or the member is unavailable. Returns a short status string.
+ * together in one reply. Only runs when the gym owner enabled it. Once staff reply manually in a
+ * conversation, the AI stays silent in it; resolving the conversation in Chatwoot closes it, and the
+ * member's next message opens a new conversation the AI answers again. Returns a short status.
  */
 export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fetch, now = new Date() }) {
   const ids = messages.map((message) => message._id);
@@ -1108,15 +1109,16 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   if (!member || member.membershipStatus === 'archived') {
     return markAutoReply(ids, gymId, 'skipped', 'member_unavailable');
   }
-  const staffActive = await ChatwootMessage.exists({
+  // A manual staff reply in this conversation (one GymSmart forwarded to WhatsApp) means staff took over.
+  const staffTookOver = await ChatwootMessage.exists({
     gym: gymId,
     member: member._id,
+    conversationId,
     direction: 'outgoing',
-    private: false,
     aiGenerated: { $ne: true },
-    sentAt: { $gte: new Date(now.getTime() - AUTO_REPLY_LIMITS.staffActiveMs) },
+    whatsappStatus: { $in: ['sending', 'sent', 'failed'] },
   });
-  if (staffActive) return markAutoReply(ids, gymId, 'skipped', 'staff_active');
+  if (staffTookOver) return markAutoReply(ids, gymId, 'skipped', 'staff_replied');
   const recentAiReplies = await ChatwootMessage.countDocuments({
     gym: gymId,
     member: member._id,
@@ -1126,19 +1128,6 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   if (recentAiReplies >= AUTO_REPLY_LIMITS.maxRepliesPerHour) {
     return markAutoReply(ids, gymId, 'skipped', 'rate_limited');
   }
-  try {
-    if (await conversationIsAssigned(config, conversationId, fetchImpl)) {
-      return markAutoReply(ids, gymId, 'skipped', 'assigned_to_staff');
-    }
-  } catch (error) {
-    // Unknown assignment: do not answer now; the messages are retried next cycle until they go stale.
-    logEvent('error', 'whatsapp_auto_reply_assignment_check_failed', {
-      gymId: gymId.toString(),
-      errorCode: chatwootErrorCode(error),
-    });
-    return 'retry_later';
-  }
-
   const claimed = [];
   for (const message of messages) {
     const doc = await ChatwootMessage.findOneAndUpdate(

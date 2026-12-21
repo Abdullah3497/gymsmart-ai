@@ -4,7 +4,6 @@ export const AUTO_REPLY_LIMITS = {
   maxReplyChars: 700,
   staleMessageMs: 10 * 60 * 1000, // never answer messages older than this (e.g. after an outage)
   quietPeriodMs: 20 * 1000, // wait until the member has stopped sending, then answer everything together
-  staffActiveMs: 12 * 60 * 60 * 1000, // stay quiet while staff are handling the conversation
   maxRepliesPerHour: 5,
   historyMessages: 8,
 };
@@ -71,6 +70,8 @@ Rules:
   freeze, cancel, get a refund or a discount; makes a complaint or reports an injury; asks something the facts
   above do not answer; or asks to talk to a person.
 - Do not claim that you processed a payment, renewal or any change.
+- Only help with this gym (memberships, plans, timings, location, classes, training at the gym). If the message is
+  unrelated to the gym, politely say you can only help with gym questions (handoff false).
 
 Return JSON: {"reply": "<message to send>", "handoff": true|false, "reason": "<short reason when handoff>"}`;
 }

@@ -298,12 +298,10 @@ export default function Settings() {
             <span>
               <span className="font-medium">AI auto-reply</span>
               <span className="block text-slate-500">
-                Gemini answers member WhatsApp messages using your gym details, plans and that member's own
-                membership, and hands anything else (payments, complaints, refunds) to staff with a private note.
-                It waits until the member has stopped typing for 20 seconds and answers quick back-to-back messages in one
-                reply. To talk to a member yourself, assign their conversation to an agent in Chatwoot: the AI stays quiet
-                until it is unassigned (turn off auto-assignment on the Chatwoot inbox). It also stays quiet for 12 hours
-                after a staff reply, ignores messages older than 10 minutes, and sends at most 5 replies per member per hour.
+                Gemini answers members' gym questions on WhatsApp using your gym details, plans and that member's own
+                membership, and hands payments, complaints and refunds to staff with a private note. Quick back-to-back
+                messages get one reply. When you reply to a member yourself in Chatwoot, the AI stops in that
+                conversation; click Resolve in Chatwoot when you are done, and the AI answers their next message.
               </span>
             </span>
           </label>
