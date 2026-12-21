@@ -201,6 +201,7 @@ export const listInquiries = asyncHandler(async (req, res) => {
 
   const items = await GymInquiry.find(filter)
     .populate('interestedPlan', 'name pricePkr durationDays')
+    .populate('convertedMember', 'fullName memberCode')
     .sort({ createdAt: -1 })
     .limit(100);
   res.json(items);

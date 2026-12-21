@@ -20,6 +20,7 @@ const Inquiries = lazy(() => import('./pages/Inquiries.jsx'));
 const Renewals = lazy(() => import('./pages/Renewals.jsx'));
 const Assistant = lazy(() => import('./pages/Assistant.jsx'));
 const Insights = lazy(() => import('./pages/Insights.jsx'));
+const Reports = lazy(() => import('./pages/Reports.jsx'));
 const Staff = lazy(() => import('./pages/Staff.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
 
@@ -131,7 +132,22 @@ export default function App() {
             </ProtectedRoute>
           }
         />
-        <Route path="staff" element={<Staff />} />
+        <Route
+          path="reports"
+          element={
+            <ProtectedRoute permission="reports">
+              <Reports />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="staff"
+          element={
+            <ProtectedRoute ownerOnly>
+              <Staff />
+            </ProtectedRoute>
+          }
+        />
         <Route path="settings" element={<Settings />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

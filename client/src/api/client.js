@@ -23,4 +23,17 @@ api.interceptors.response.use(
   }
 );
 
+/** Download a CSV export (sends the auth header, which a plain link cannot). */
+export async function downloadCsv(path, filename) {
+  const response = await api.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(response.data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export default api;

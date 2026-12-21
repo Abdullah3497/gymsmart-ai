@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../api/client.js';
 import { useToast } from '../context/ToastContext.jsx';
-import { Button, Card, Input, PageHeader, Select } from '../components/ui.jsx';
+import { Badge, Button, Card, EmptyState, Input, PageHeader, ReasonDialog, Select, statusLabel } from '../components/ui.jsx';
 
 const PAGE_SIZE = 20;
 
@@ -17,6 +17,44 @@ export default function Attendance() {
   const [stats, setStats] = useState(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerError, setScannerError] = useState('');
+
+  const [blocked, setBlocked] = useState(null);
+  const [overrideBusy, setOverrideBusy] = useState(false);
+
+  async function refreshAfterCheckIn() {
+    try {
+      await loadList();
+      const { data } = await api.get('/attendance/stats');
+      setStats(data);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Checked in, but could not refresh attendance');
+    }
+  }
+
+  /** Check in by memberId or qrCode; a blocked membership opens the override dialog (if allowed). */
+  async function checkIn(body, extra = {}) {
+    try {
+      const { data } = await api.post('/attendance/check-in', { ...body, ...extra });
+      const name = data.member?.fullName || 'member';
+      toast.success(extra.override ? `Checked in ${name} (override recorded)` : `Checked in ${name}`);
+      (data.warnings || []).forEach((w) => toast.push(w, 'info'));
+      setBlocked(null);
+      await refreshAfterCheckIn();
+      return true;
+    } catch (error) {
+      const payload = error.response?.data;
+      if (error.response?.status === 403 && payload?.code === 'membership_inactive') {
+        if (payload.canOverride) {
+          setBlocked({ body, ...payload });
+        } else {
+          toast.error(`${payload.message} Ask the owner to renew or override.`);
+        }
+        return false;
+      }
+      toast.error(payload?.message || 'Check-in failed');
+      return false;
+    }
+  }
 
   async function loadList() {
     const { data } = await api.get('/attendance', { params: { date, q, page, limit: PAGE_SIZE } });
@@ -53,15 +91,7 @@ export default function Attendance() {
             try {
               await scanner.stop();
               setScannerOpen(false);
-              const { data: record } = await api.post('/attendance/check-in', { qrCode });
-              toast.success(`Checked in ${record.member?.fullName || 'member'}`);
-              try {
-                await loadList();
-                const { data: nextStats } = await api.get('/attendance/stats');
-                setStats(nextStats);
-              } catch (error) {
-                toast.error(error.response?.data?.message || 'Checked in, but could not refresh attendance');
-              }
+              await checkIn({ qrCode });
             } catch (error) {
               toast.error(error.response?.data?.message || 'QR check-in failed');
               setScannerOpen(false);
@@ -125,15 +155,7 @@ export default function Attendance() {
           className="flex flex-col gap-3 md:flex-row md:items-end"
           onSubmit={async (e) => {
             e.preventDefault();
-            try {
-              await api.post('/attendance/check-in', { memberId });
-              toast.success('Checked in');
-              loadList();
-              const { data } = await api.get('/attendance/stats');
-              setStats(data);
-            } catch (err) {
-              toast.error(err.response?.data?.message || 'Check-in failed');
-            }
+            await checkIn({ memberId });
           }}
         >
           <div className="flex-1">
@@ -142,6 +164,7 @@ export default function Attendance() {
               {members.map((m) => (
                 <option key={m._id} value={m._id}>
                   {m.memberCode} — {m.fullName}
+                  {m.membershipStatus !== 'active' ? ` (${statusLabel(m.membershipStatus)})` : ''}
                 </option>
               ))}
             </Select>
@@ -212,9 +235,14 @@ export default function Attendance() {
               <tr key={a._id} className="border-t border-slate-100 dark:border-slate-800">
                 <td className="px-4 py-3">
                   {a.member?.fullName} ({a.member?.memberCode})
+                  {a.override && (
+                    <span className="ml-2" title={a.overrideReason}>
+                      <Badge tone="amber">Override · {statusLabel(a.overrideStatus)}</Badge>
+                    </span>
+                  )}
                 </td>
-                <td>{new Date(a.checkInAt).toLocaleTimeString('en-PK')}</td>
-                <td>{a.checkOutAt ? new Date(a.checkOutAt).toLocaleTimeString('en-PK') : '—'}</td>
+                <td>{new Date(a.checkInAt).toLocaleTimeString('en-PK', { timeZone: 'Asia/Karachi' })}</td>
+                <td>{a.checkOutAt ? new Date(a.checkOutAt).toLocaleTimeString('en-PK', { timeZone: 'Asia/Karachi' }) : '—'}</td>
                 <td>
                   {!a.checkOutAt && (
                     <Button
@@ -254,6 +282,24 @@ export default function Attendance() {
           </Button>
         </div>
       </div>
+      {list.items.length === 0 && (
+        <div className="mt-4">
+          <EmptyState title="No check-ins for this day" body="Check members in above, or scan their QR code." />
+        </div>
+      )}
+      <ReasonDialog
+        open={Boolean(blocked)}
+        title="Membership not active"
+        body={blocked ? `${blocked.member?.fullName || 'This member'}: ${blocked.message} You can let them in once with a recorded reason, or renew their membership first.` : ''}
+        confirmLabel="Check in anyway"
+        busy={overrideBusy}
+        onClose={() => setBlocked(null)}
+        onConfirm={async ({ reason }) => {
+          setOverrideBusy(true);
+          await checkIn(blocked.body, { override: true, overrideReason: reason });
+          setOverrideBusy(false);
+        }}
+      />
     </div>
   );
 }

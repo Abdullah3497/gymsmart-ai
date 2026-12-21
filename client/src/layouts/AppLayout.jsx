@@ -17,7 +17,9 @@ import {
   ShoppingBag,
   Inbox,
   ExternalLink,
+  Wallet,
 } from 'lucide-react';
+import NotificationBell from '../components/NotificationBell.jsx';
 import { useFavicon } from '../hooks/useFavicon.js';
 import { Suspense, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -34,6 +36,7 @@ const links = [
   { to: '/app/renewals', label: 'Renewals', icon: Sparkles, permission: 'renewals' },
   { to: '/app/assistant', label: 'AI Assistant', icon: MessageSquare, permission: 'ai' },
   { to: '/app/insights', label: 'Insights', icon: LineChart, permission: 'reports' },
+  { to: '/app/reports', label: 'Finance & Reports', icon: Wallet, permission: 'reports' },
   { to: '/app/staff', label: 'Staff', icon: UserCog, owner: true },
   { to: '/app/settings', label: 'Settings', icon: Settings },
 ];
@@ -59,15 +62,19 @@ export default function AppLayout() {
         }`}
       >
         <div className="flex h-16 items-center gap-2 border-b border-white/10 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-sm font-bold text-white">
-            GS
-          </div>
+          {gym?.logoUrl ? (
+            <img src={gym.logoUrl} alt="" className="h-9 w-9 rounded-lg bg-white object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          ) : (
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-accent-light to-accent-dark text-sm font-bold text-white shadow">
+              GS
+            </div>
+          )}
           <div>
             <p className="text-sm font-semibold text-white">GymSmart AI</p>
             <p className="truncate text-xs text-slate-400">{gym?.name}</p>
           </div>
         </div>
-        <nav className="space-y-1 p-3">
+        <nav className="space-y-1 overflow-y-auto p-3 pb-32" style={{ maxHeight: 'calc(100vh - 4rem)' }} aria-label="Main">
           {visible.map((l) => (
             <NavLink
               key={l.to}
@@ -75,8 +82,10 @@ export default function AppLayout() {
               end={l.end}
               onClick={() => setOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm ${
-                  isActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${
+                  isActive
+                    ? 'bg-gradient-to-r from-accent/30 to-white/5 font-medium text-white shadow-inner before:absolute before:left-0 before:top-2 before:h-6 before:w-1 before:rounded-r before:bg-accent-light'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
                 }`
               }
             >
@@ -85,7 +94,7 @@ export default function AppLayout() {
             </NavLink>
           ))}
         </nav>
-        <div className="absolute bottom-0 w-full border-t border-white/10 p-4">
+        <div className="absolute bottom-0 w-full border-t border-white/10 bg-navy-800 p-4">
           <p className="text-sm text-white">{user.name}</p>
           <p className="text-xs capitalize text-slate-400">{user.role}</p>
           <button
@@ -105,7 +114,7 @@ export default function AppLayout() {
 
       <div className="md:pl-72">
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur dark:border-slate-800 dark:bg-navy-900/90">
-          <button type="button" className="md:hidden" onClick={() => setOpen(true)}>
+          <button type="button" className="md:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu />
           </button>
           <p className="hidden text-sm text-slate-500 md:block">Manage smarter. Retain better.</p>
@@ -120,6 +129,7 @@ export default function AppLayout() {
                 Public page <ExternalLink size={13} />
               </a>
             )}
+            <NotificationBell />
             <button
               type="button"
               onClick={toggle}

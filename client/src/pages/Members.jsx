@@ -15,6 +15,7 @@ import {
   Select,
   formatDate,
   statusTone,
+  StatusBadge,
 } from '../components/ui.jsx';
 
 const emptyForm = {
@@ -88,6 +89,8 @@ export default function Members() {
         <Select id="status" label="Status" value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}>
           <option value="all">All (except archived)</option>
           <option value="active">Active</option>
+          <option value="pending_payment">Awaiting payment</option>
+          <option value="scheduled">Scheduled</option>
           <option value="expired">Expired</option>
           <option value="archived">Archived</option>
         </Select>
@@ -127,10 +130,10 @@ export default function Members() {
                   <td>{m.currentPlan?.name || '—'}</td>
                   <td>{formatDate(m.membershipExpiryDate)}</td>
                   <td>
-                    <Badge tone={statusTone(m.paymentStatus)}>{m.paymentStatus}</Badge>
+                    <StatusBadge status={m.paymentStatus} />
                   </td>
                   <td>
-                    <Badge tone={statusTone(m.membershipStatus)}>{m.membershipStatus}</Badge>
+                    <StatusBadge status={m.membershipStatus} />
                   </td>
                   <td className="space-x-2 px-2">
                     <Link className="text-accent" to={`/app/members/${m._id}`}>

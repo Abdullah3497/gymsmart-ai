@@ -323,21 +323,80 @@ export default function Settings() {
 
       {user.role === 'owner' && (
         <Card className="p-6">
-          <h2 className="font-semibold">Notification preferences</h2>
-          <div className="mt-3 space-y-2 text-sm">
-            {['expiryAlerts', 'paymentAlerts', 'attendanceDigest'].map((k) => (
-              <label key={k} className="flex items-center gap-2">
+          <h2 className="font-semibold">Membership & check-in policies</h2>
+          <div className="mt-3 space-y-3 text-sm">
+            {[
+              {
+                key: 'allowPartialActivation',
+                label: 'Activate memberships on partial payment',
+                help: 'On: any payment activates the membership and the balance stays outstanding. Off: only full payment activates it. With no payment a membership always waits as "Awaiting payment" (unless you mark it complimentary or on credit).',
+                value: gym?.allowPartialActivation !== false,
+              },
+              {
+                key: 'staffCanOverrideCheckIn',
+                label: 'Staff can override check-in for inactive members',
+                help: 'Expired, unpaid, frozen or not-yet-started members are blocked at check-in. The owner can always let someone in with a reason; turn this on to let staff do the same (the reason is logged).',
+                value: Boolean(gym?.staffCanOverrideCheckIn),
+              },
+            ].map((item) => (
+              <label key={item.key} className="flex items-start gap-3">
                 <input
                   type="checkbox"
-                  checked={Boolean(prefs[k])}
+                  className="mt-1"
+                  checked={item.value}
                   onChange={async (e) => {
-                    const next = { ...prefs, [k]: e.target.checked };
-                    setPrefs(next);
-                    const { data } = await api.patch('/settings/gym', { notificationPrefs: next });
-                    setGym(data);
+                    try {
+                      const { data } = await api.patch('/settings/gym', { [item.key]: e.target.checked });
+                      setGym(data);
+                      toast.success('Policy updated');
+                    } catch (error) {
+                      toast.error(error.response?.data?.message || 'Could not update the policy');
+                    }
                   }}
                 />
-                {k}
+                <span>
+                  <span className="font-medium">{item.label}</span>
+                  <span className="block text-slate-500">{item.help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
+          <h2 className="font-semibold">Notification preferences</h2>
+          <p className="mt-1 text-sm text-slate-500">In-app alerts (the bell at the top). The expiry check runs automatically once a day.</p>
+          <div className="mt-3 space-y-3 text-sm">
+            {[
+              { key: 'expiryAlerts', label: 'Membership expiry alerts', help: 'Members expiring within 7 days, and memberships that expired yesterday.', fallback: true },
+              { key: 'paymentAlerts', label: 'Payment alerts', help: 'Outstanding balances, voids and refunds.', fallback: true },
+              { key: 'attendanceDigest', label: 'Daily attendance summary', help: "Yesterday's check-in count each morning.", fallback: false },
+            ].map(({ key: k, label, help, fallback }) => (
+              <label key={k} className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={prefs[k] === undefined ? fallback : Boolean(prefs[k])}
+                  onChange={async (e) => {
+                    const previous = prefs;
+                    const next = { ...prefs, [k]: e.target.checked };
+                    setPrefs(next);
+                    try {
+                      const { data } = await api.patch('/settings/gym', { notificationPrefs: next });
+                      setGym(data);
+                      toast.success('Notification preference saved');
+                    } catch (error) {
+                      setPrefs(previous);
+                      toast.error(error.response?.data?.message || 'Could not save the preference');
+                    }
+                  }}
+                />
+                <span>
+                  <span className="font-medium">{label}</span>
+                  <span className="block text-slate-500">{help}</span>
+                </span>
               </label>
             ))}
           </div>

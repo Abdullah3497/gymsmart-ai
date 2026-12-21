@@ -35,7 +35,8 @@ export const listPayments = asyncHandler(async (req, res) => {
     Payment.find(filter)
       .populate('member', 'fullName memberCode')
       .populate('plan', 'name')
-      .populate('membership', 'pricePkr startDate endDate')
+      .populate('membership', 'pricePkr startDate endDate paidTotalMinor complimentary discountPkr')
+      .populate('recordedBy', 'name')
       .sort({ paidAt: -1 })
       .skip(skip)
       .limit(limit),

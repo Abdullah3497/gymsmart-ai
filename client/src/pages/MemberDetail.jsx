@@ -3,24 +3,44 @@ import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { AlertTriangle, CheckCircle2, PauseCircle, Snowflake } from 'lucide-react';
 import {
   BackLink,
   Badge,
   Button,
   Card,
   ConfirmDialog,
+  ErrorState,
   Input,
+  LoadingState,
   Modal,
   PageHeader,
+  ReasonDialog,
   Select,
+  StatusBadge,
+  Textarea,
   formatDate,
   pkr,
-  statusTone,
+  statusLabel,
 } from '../components/ui.jsx';
+
+const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+const dayKeyOf = (d) => (d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(d)) : '');
+
+const EMPTY_RENEW = {
+  planId: '',
+  startDate: '',
+  amountPaid: 0,
+  method: 'cash',
+  terms: 'standard',
+  discountPkr: '',
+  reason: '',
+};
 
 export default function MemberDetail() {
   const { id } = useParams();
-  const { gym } = useAuth();
+  const { gym, user } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const navigate = useNavigate();
   const paymentMethods = gym?.paymentMethods?.length
@@ -37,12 +57,12 @@ export default function MemberDetail() {
   const [portalModal, setPortalModal] = useState(false);
   const [portalForm, setPortalForm] = useState({ portalEnabled: true, password: '' });
   const [form, setForm] = useState({});
-  const [renewForm, setRenewForm] = useState({
-    planId: '',
-    startDate: new Date().toISOString().slice(0, 10),
-    amountPaid: 0,
-    method: 'cash',
-  });
+  const [renewForm, setRenewForm] = useState(EMPTY_RENEW);
+  const [eligibility, setEligibility] = useState(null);
+  const [freezeOpen, setFreezeOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [endFreezeTarget, setEndFreezeTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     const [{ data }, { data: planList }] = await Promise.all([
@@ -60,7 +80,11 @@ export default function MemberDetail() {
       photoUrl: m.photoUrl || '',
     });
     setPortalForm({ portalEnabled: Boolean(m.portalEnabled), password: '' });
-    setRenewForm((f) => ({ ...f, planId: m.currentPlan?._id || planList[0]?._id || '' }));
+    setRenewForm({ ...EMPTY_RENEW, planId: m.currentPlan?._id || planList.find((p) => p.isActive)?._id || '' });
+    api
+      .get(`/members/${id}/eligibility`)
+      .then((r) => setEligibility(r.data))
+      .catch(() => setEligibility(null));
     try {
       const { data: messageList } = await api.get(`/integrations/chatwoot/members/${id}/messages`, {
         params: { limit: 30 },
@@ -101,10 +125,7 @@ export default function MemberDetail() {
     return (
       <div>
         <BackLink to="/app/members">Back to Members</BackLink>
-        <Card className="p-8 text-center">
-          <p className="font-medium text-slate-900 dark:text-white">Member not available</p>
-          <p className="mt-2 text-sm text-slate-500">{loadError}</p>
-        </Card>
+        <ErrorState title="Member not available" message={loadError} onRetry={() => { setLoadError(''); load().catch((e) => setLoadError(e.response?.data?.message || 'This member profile could not be loaded.')); }} />
       </div>
     );
   }
@@ -112,20 +133,50 @@ export default function MemberDetail() {
     return (
       <div>
         <BackLink to="/app/members">Back to Members</BackLink>
-        <p className="text-slate-500" role="status">Loading profile…</p>
+        <LoadingState label="Loading profile…" rows={4} />
       </div>
     );
   }
   const { member, memberships, payments, attendance, membershipBalances = [] } = pack;
+  const today = todayKey();
+  const selectedPlan = plans.find((p) => p._id === renewForm.planId);
+  const openMemberships = memberships.filter((m) => ['active', 'scheduled', 'pending_payment'].includes(m.status));
+  const freezable = memberships.find((m) => m.status === 'active');
+  const freezes = memberships.flatMap((ms) =>
+    (ms.freezes || [])
+      .filter((f) => !f.cancelledAt)
+      .map((f) => ({ ...f, membershipId: ms._id, planName: ms.plan?.name }))
+  );
+  const currentFreeze = freezes.find((f) => !f.endedEarlyAt && dayKeyOf(f.startDate) <= today && dayKeyOf(f.endDate) >= today);
+  const upcomingFreezes = freezes.filter((f) => !f.endedEarlyAt && dayKeyOf(f.startDate) > today);
+  const runAction = async (fn, success) => {
+    setBusy(true);
+    try {
+      await fn();
+      toast.success(success);
+      await load();
+      return true;
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Action failed');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div>
       <BackLink to="/app/members">Back to Members</BackLink>
       <PageHeader
         title={member.fullName}
-        subtitle={member.memberCode}
+        subtitle={`${member.memberCode} · ${statusLabel(member.membershipStatus)}`}
         actions={
           <div className="flex flex-wrap gap-2">
+            {freezable && !currentFreeze && (
+              <Button variant="secondary" onClick={() => setFreezeOpen(true)}>
+                <Snowflake size={16} /> Freeze
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setPortalModal(true)}>
               Portal access
             </Button>
@@ -139,6 +190,53 @@ export default function MemberDetail() {
           </div>
         }
       />
+      {eligibility && (
+        <div
+          role="status"
+          className={`mb-4 flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm ${
+            eligibility.allowed
+              ? eligibility.warnings?.length
+                ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+              : 'border-red-200 bg-red-50 text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200'
+          }`}
+        >
+          {eligibility.allowed ? (
+            eligibility.warnings?.length ? <AlertTriangle size={18} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+          ) : eligibility.status === 'frozen' ? (
+            <PauseCircle size={18} className="mt-0.5 shrink-0" />
+          ) : (
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          )}
+          <div>
+            <p className="font-medium">{eligibility.allowed ? 'Can check in today' : 'Check-in blocked today'}</p>
+            {eligibility.message && <p>{eligibility.message}</p>}
+            {(eligibility.warnings || []).map((w) => (
+              <p key={w}>{w}</p>
+            ))}
+          </div>
+        </div>
+      )}
+      {(currentFreeze || upcomingFreezes.length > 0) && (
+        <Card className="mb-4 p-4">
+          <h3 className="flex items-center gap-2 font-semibold">
+            <Snowflake size={16} className="text-sky-500" /> Freezes
+          </h3>
+          <ul className="mt-2 space-y-2 text-sm">
+            {[currentFreeze, ...upcomingFreezes].filter(Boolean).map((f) => (
+              <li key={f._id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {formatDate(f.startDate)} – {formatDate(f.endDate)} · {f.days} days · {f.reason}{' '}
+                  <Badge tone={f === currentFreeze ? 'teal' : 'slate'}>{f === currentFreeze ? 'Frozen now' : 'Upcoming'}</Badge>
+                </span>
+                <Button variant="ghost" type="button" onClick={() => setEndFreezeTarget(f)}>
+                  {f === currentFreeze ? 'End freeze today' : 'Cancel freeze'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-5">
           {member.photoUrl && <img src={member.photoUrl} alt="" className="mb-4 h-28 w-28 rounded-2xl object-cover" />}
@@ -170,13 +268,13 @@ export default function MemberDetail() {
             <div className="flex justify-between">
               <dt className="text-slate-500">Membership</dt>
               <dd>
-                <Badge tone={statusTone(member.membershipStatus)}>{member.membershipStatus}</Badge>
+                <StatusBadge status={member.membershipStatus} />
               </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-slate-500">Payment</dt>
               <dd>
-                <Badge tone={statusTone(member.paymentStatus)}>{member.paymentStatus}</Badge>
+                <StatusBadge status={member.paymentStatus} />
               </dd>
             </div>
             <div className="flex justify-between">
@@ -191,6 +289,10 @@ export default function MemberDetail() {
         </Card>
         <Card className="p-5 lg:col-span-2">
           <h3 className="mb-3 font-semibold">Membership history</h3>
+          {memberships.length === 0 ? (
+            <p className="text-sm text-slate-500">No memberships yet. Use Renew to start one.</p>
+          ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-xs uppercase text-slate-500">
               <tr>
@@ -199,20 +301,36 @@ export default function MemberDetail() {
                 <th>End</th>
                 <th>Price</th>
                 <th>Status</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {memberships.map((ms) => (
-                <tr key={ms._id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-2">{ms.plan?.name}</td>
-                  <td>{formatDate(ms.startDate)}</td>
-                  <td>{formatDate(ms.endDate)}</td>
-                  <td>{pkr(ms.pricePkr)}</td>
-                  <td>{ms.status}</td>
+                <tr key={ms._id} className="border-t border-slate-100 align-top dark:border-slate-800">
+                  <td className="py-2">
+                    {ms.plan?.name}
+                    {ms.complimentary && <span className="block text-xs text-teal-600">Complimentary: {ms.complimentaryReason}</span>}
+                    {ms.discountPkr > 0 && <span className="block text-xs text-slate-500">Discount {pkr(ms.discountPkr)}: {ms.discountReason}</span>}
+                    {ms.activatedOnCredit && <span className="block text-xs text-amber-600">On credit: {ms.creditReason}</span>}
+                    {ms.cancelReason && <span className="block text-xs text-slate-500">Cancelled: {ms.cancelReason}</span>}
+                  </td>
+                  <td className="py-2">{formatDate(ms.startDate)}</td>
+                  <td className="py-2">{formatDate(ms.endDate)}</td>
+                  <td className="py-2">{ms.complimentary ? 'Free' : pkr(ms.pricePkr)}</td>
+                  <td className="py-2"><StatusBadge status={ms.status} /></td>
+                  <td className="py-2 text-right">
+                    {['pending_payment', 'scheduled'].includes(ms.status) && (
+                      <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => setCancelTarget(ms)}>
+                        Cancel
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
+          )}
         </Card>
         <Card className="p-5">
           <h3 className="mb-3 font-semibold">Membership balances</h3>
@@ -223,7 +341,7 @@ export default function MemberDetail() {
                   {balance.membership.plan?.name || 'Membership'}: paid {pkr(balance.amountPaid)} of{' '}
                   {pkr(balance.amountDue)} · remaining {pkr(balance.remainingBalance)}
                 </span>
-                <Badge tone={statusTone(balance.status)}>{balance.status}</Badge>
+                <StatusBadge status={balance.status} />
               </li>
             ))}
           </ul>
@@ -232,11 +350,12 @@ export default function MemberDetail() {
             <ul className="space-y-2 text-sm">
               {payments.map((payment) => (
                 <li key={payment._id} className="flex items-start justify-between gap-3 border-t border-slate-100 pt-2 dark:border-slate-800">
-                  <span>
-                    {pkr(payment.amountPaid)} · {payment.method} · {formatDate(payment.paidAt)}
+                  <span className={payment.voidedAt ? 'text-slate-400 line-through' : ''}>
+                    {pkr(payment.amountPaid)} · {statusLabel(payment.method)} · {formatDate(payment.paidAt)}
+                    {payment.receiptNo && <span className="block text-xs text-slate-500 no-underline">{payment.receiptNo}</span>}
                     {payment.notes ? <span className="block text-slate-500">{payment.notes}</span> : null}
                   </span>
-                  <Badge tone={statusTone(payment.status)}>{payment.status}</Badge>
+                  <StatusBadge status={payment.voidedAt ? (payment.voidType === 'refund' ? 'refunded' : 'voided') : payment.status} />
                 </li>
               ))}
             </ul>
@@ -246,11 +365,13 @@ export default function MemberDetail() {
         </Card>
         <Card className="p-5 lg:col-span-2">
           <h3 className="mb-3 font-semibold">Attendance history</h3>
+          {attendance.length === 0 && <p className="text-sm text-slate-500">No check-ins yet.</p>}
           <ul className="grid gap-2 text-sm md:grid-cols-2">
             {attendance.map((a) => (
               <li key={a._id} className="rounded-xl border border-slate-100 px-3 py-2 dark:border-slate-800">
-                In {new Date(a.checkInAt).toLocaleString('en-PK')}
-                {a.checkOutAt ? ` · Out ${new Date(a.checkOutAt).toLocaleTimeString('en-PK')}` : ''}
+                In {new Date(a.checkInAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}
+                {a.checkOutAt ? ` · Out ${new Date(a.checkOutAt).toLocaleTimeString('en-PK', { timeZone: 'Asia/Karachi' })}` : ''}
+                {a.override && <span className="mt-1 block text-xs text-amber-600">Override ({statusLabel(a.overrideStatus)}): {a.overrideReason}</span>}
               </li>
             ))}
           </ul>
@@ -327,13 +448,32 @@ export default function MemberDetail() {
           className="space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
+            const body = {
+              planId: renewForm.planId,
+              startDate: renewForm.startDate || undefined,
+              amountPaid: renewForm.terms === 'complimentary' ? 0 : Number(renewForm.amountPaid || 0),
+              method: renewForm.method,
+            };
+            if (renewForm.terms === 'complimentary') Object.assign(body, { complimentary: true, complimentaryReason: renewForm.reason });
+            if (renewForm.terms === 'discount') Object.assign(body, { discountPkr: Number(renewForm.discountPkr || 0), discountReason: renewForm.reason });
+            if (renewForm.terms === 'credit') Object.assign(body, { activateOnCredit: true, creditReason: renewForm.reason });
+            setBusy(true);
             try {
-              await api.post(`/members/${id}/renew`, { ...renewForm, amountPaid: Number(renewForm.amountPaid) });
-              toast.success('Membership renewed. Previous period kept in history.');
+              const { data } = await api.post(`/members/${id}/renew`, body);
+              const status = data?.membership?.status || data?.status;
+              toast.success(
+                status === 'scheduled'
+                  ? 'Renewal saved. It starts when the current period ends — no days lost.'
+                  : status === 'pending_payment'
+                    ? 'Renewal saved as awaiting payment. It activates once paid.'
+                    : 'Membership renewed. Previous period kept in history.'
+              );
               setRenew(false);
               load();
             } catch (err) {
               toast.error(err.response?.data?.message || 'Renewal failed');
+            } finally {
+              setBusy(false);
             }
           }}
         >
@@ -344,8 +484,43 @@ export default function MemberDetail() {
               </option>
             ))}
           </Select>
-          <Input id="rs" label="Start date" type="date" value={renewForm.startDate} onChange={(e) => setRenewForm({ ...renewForm, startDate: e.target.value })} />
-          <Input id="ra" label="Amount paid (PKR)" type="number" value={renewForm.amountPaid} onChange={(e) => setRenewForm({ ...renewForm, amountPaid: e.target.value })} />
+          <div>
+            <Input id="rs" label="Start date (optional)" type="date" min={today} value={renewForm.startDate} onChange={(e) => setRenewForm({ ...renewForm, startDate: e.target.value })} />
+            <p className="mt-1 text-xs text-slate-500">
+              {openMemberships.length
+                ? 'Leave blank to start the day after the current membership ends, so no days are lost.'
+                : 'Leave blank to start today.'}
+            </p>
+          </div>
+          {isOwner && (
+            <Select id="rt" label="Terms" value={renewForm.terms} onChange={(e) => setRenewForm({ ...renewForm, terms: e.target.value })}>
+              <option value="standard">Standard price</option>
+              <option value="discount">Discount (owner)</option>
+              <option value="complimentary">Complimentary / free (owner)</option>
+              <option value="credit">Activate on credit, pay later (owner)</option>
+            </Select>
+          )}
+          {renewForm.terms === 'discount' && (
+            <Input id="rd" label="Discount (PKR)" type="number" min="1" max={selectedPlan?.pricePkr || undefined} required value={renewForm.discountPkr} onChange={(e) => setRenewForm({ ...renewForm, discountPkr: e.target.value })} />
+          )}
+          {renewForm.terms !== 'standard' && (
+            <Textarea id="rr" label="Reason (required, kept in the audit log)" required minLength={3} maxLength={300} value={renewForm.reason} onChange={(e) => setRenewForm({ ...renewForm, reason: e.target.value })} />
+          )}
+          {renewForm.terms !== 'complimentary' && (
+            <>
+              <Input id="ra" label="Amount paid now (PKR)" type="number" min="0" value={renewForm.amountPaid} onChange={(e) => setRenewForm({ ...renewForm, amountPaid: e.target.value })} />
+              {selectedPlan && (
+                <p className="text-xs text-slate-500">
+                  Due {pkr(Math.max(0, selectedPlan.pricePkr - (renewForm.terms === 'discount' ? Number(renewForm.discountPkr || 0) : 0)))}.{' '}
+                  {renewForm.terms === 'credit'
+                    ? 'Activates now; the balance stays outstanding.'
+                    : gym?.allowPartialActivation === false
+                      ? 'Only full payment activates the membership.'
+                      : 'Any payment activates it; with no payment it waits as "Awaiting payment".'}
+                </p>
+              )}
+            </>
+          )}
           <Select id="rm" label="Method" value={renewForm.method} onChange={(e) => setRenewForm({ ...renewForm, method: e.target.value })}>
             {paymentMethods.map((m) => (
               <option key={m} value={m}>
@@ -353,7 +528,7 @@ export default function MemberDetail() {
               </option>
             ))}
           </Select>
-          <Button className="w-full">Confirm renewal</Button>
+          <Button className="w-full" disabled={busy}>Confirm renewal</Button>
         </form>
       </Modal>
 
@@ -395,6 +570,53 @@ export default function MemberDetail() {
         </form>
       </Modal>
 
+      <ReasonDialog
+        open={freezeOpen}
+        title="Freeze membership"
+        body="The member cannot check in while frozen. The frozen days are added to the end of the membership (max 180 days)."
+        confirmLabel="Freeze"
+        busy={busy}
+        onClose={() => setFreezeOpen(false)}
+        onConfirm={async ({ startDate, endDate, reason }) => {
+          const ok = await runAction(() => api.post(`/members/${id}/freeze`, { startDate, endDate, reason }), 'Membership frozen; the end date was extended.');
+          if (ok) setFreezeOpen(false);
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input id="fz-start" name="startDate" type="date" label="From" min={today} defaultValue={today} required />
+          <Input id="fz-end" name="endDate" type="date" label="Until (inclusive)" min={today} required />
+        </div>
+      </ReasonDialog>
+
+      <ReasonDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel membership"
+        body={cancelTarget ? `${cancelTarget.plan?.name || 'Membership'} (${statusLabel(cancelTarget.status)}). Only memberships with no payments can be cancelled; paid ones need a refund first.` : ''}
+        confirmLabel="Cancel membership"
+        danger
+        busy={busy}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={async ({ reason }) => {
+          const ok = await runAction(() => api.post(`/members/${id}/memberships/${cancelTarget._id}/cancel`, { reason }), 'Membership cancelled (kept in history).');
+          if (ok) setCancelTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(endFreezeTarget)}
+        title={endFreezeTarget && dayKeyOf(endFreezeTarget.startDate) > today ? 'Cancel this freeze?' : 'End the freeze today?'}
+        body="Unused frozen days are removed from the membership end date. The freeze stays in history."
+        confirmLabel="Confirm"
+        onClose={() => setEndFreezeTarget(null)}
+        onConfirm={async () => {
+          await runAction(
+            () => api.post(`/members/${id}/memberships/${endFreezeTarget.membershipId}/freezes/${endFreezeTarget._id}/end`),
+            'Freeze ended.'
+          );
+          setEndFreezeTarget(null);
+        }}
+      />
+
       <ConfirmDialog
         open={archive}
         title="Archive this member?"
@@ -402,9 +624,13 @@ export default function MemberDetail() {
         confirmLabel="Archive"
         onClose={() => setArchive(false)}
         onConfirm={async () => {
-          await api.post(`/members/${id}/archive`);
-          toast.success('Archived');
-          navigate('/app/members');
+          try {
+            await api.post(`/members/${id}/archive`);
+            toast.success('Archived');
+            navigate('/app/members');
+          } catch (err) {
+            toast.error(err.response?.data?.message || 'Could not archive');
+          }
         }}
       />
     </div>

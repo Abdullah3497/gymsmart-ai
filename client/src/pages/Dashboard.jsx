@@ -15,7 +15,16 @@ import {
   YAxis,
 } from 'recharts';
 import api from '../api/client.js';
-import { Badge, Button, Card, PageHeader, Skeleton, formatDate, pkr } from '../components/ui.jsx';
+import {
+  Badge,
+  Button,
+  Card,
+  PageHeader,
+  Skeleton,
+  formatDate,
+  pkr,
+  StatusBadge,
+} from '../components/ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 
 const COLORS = ['#0f9d8a', '#c2410c', '#64748b'];
@@ -136,7 +145,7 @@ export default function Dashboard() {
             {data.recentMembers.map((m) => (
               <li key={m._id} className="flex justify-between">
                 <span>{m.fullName}</span>
-                <Badge tone={m.membershipStatus === 'active' ? 'green' : 'amber'}>{m.membershipStatus}</Badge>
+                <StatusBadge status={m.membershipStatus} />
               </li>
             ))}
           </ul>

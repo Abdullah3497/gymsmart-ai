@@ -25,6 +25,8 @@ import {
   formatDate,
   pkr,
   statusTone,
+  StatusBadge,
+  statusLabel,
 } from '../components/ui.jsx';
 
 const TABS = [
@@ -189,7 +191,7 @@ export default function PortalDashboard() {
                 <p className="text-xs uppercase text-slate-500">Current plan</p>
                 <p className="mt-1 font-display text-2xl">{member.currentPlan?.name || 'No active plan'}</p>
                 <div className="mt-2 flex items-center gap-2">
-                  <Badge tone={statusTone(member.membershipStatus)}>{member.membershipStatus}</Badge>
+                  <StatusBadge status={member.membershipStatus} />
                   <span className="text-xs text-slate-500">Expires {formatDate(member.membershipExpiryDate)}</span>
                 </div>
               </Card>
@@ -199,7 +201,7 @@ export default function PortalDashboard() {
                 <p className="mt-1 font-display text-2xl">{pkr(outstandingTotal)}</p>
                 <div className="mt-2 flex items-center gap-2">
                   <Badge tone={statusTone(currentBalance?.status || member.paymentStatus)}>
-                    {currentBalance?.status || member.paymentStatus}
+                    {statusLabel(currentBalance?.status || member.paymentStatus)}
                   </Badge>
                   {currentBalance && (
                     <span className="text-xs text-slate-500">
@@ -302,7 +304,7 @@ export default function PortalDashboard() {
                             {p.method} · {formatDate(p.paidAt)}
                           </p>
                         </div>
-                        <Badge tone={statusTone(p.status)}>{p.status}</Badge>
+                        <StatusBadge status={p.status} />
                       </li>
                     ))}
                   </ul>
@@ -353,7 +355,7 @@ export default function PortalDashboard() {
                           Paid {pkr(b.amountPaid)} / {pkr(b.amountDue)} · Remaining{' '}
                           <strong>{pkr(b.remainingBalance)}</strong>
                         </p>
-                        <Badge tone={statusTone(b.status)}>{b.status}</Badge>
+                        <StatusBadge status={b.status} />
                       </div>
                     </li>
                   ))}
@@ -384,7 +386,7 @@ export default function PortalDashboard() {
                         <td>{p.plan?.name || '—'}</td>
                         <td className="font-medium">{pkr(p.amountPaid)}</td>
                         <td className="capitalize">{p.method.replace('_', ' ')}</td>
-                        <td><Badge tone={statusTone(p.status)}>{p.status}</Badge></td>
+                        <td><StatusBadge status={p.status} /></td>
                         <td className="text-xs text-slate-500">{p.notes || '—'}</td>
                       </tr>
                     ))}

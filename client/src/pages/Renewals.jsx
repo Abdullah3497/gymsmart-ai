@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
-import { Badge, Button, Card, Input, Modal, PageHeader, Select, Textarea, formatDate, pkr, statusTone } from '../components/ui.jsx';
+import { Badge, Button, Card, Input, LoadingState, Modal, PageHeader, ReasonDialog, Select, Textarea, formatDate, pkr, statusTone } from '../components/ui.jsx';
 
 function deliveryStatusLabel(status) {
   const labels = {
@@ -17,6 +17,7 @@ function deliveryStatusLabel(status) {
     approved: 'Approved',
     rejected: 'Rejected',
     draft: 'Draft',
+    cancelled: 'Cancelled',
   };
   return labels[status] || status;
 }
@@ -68,6 +69,8 @@ export default function Renewals() {
   const [outstanding, setOutstanding] = useState([]);
   const [operatorInputs, setOperatorInputs] = useState({});
   const [operatorBusy, setOperatorBusy] = useState('');
+  const [cancelOutbox, setCancelOutbox] = useState(null);
+  const [expiryBusy, setExpiryBusy] = useState(false);
   const [edits, setEdits] = useState({});
   const [approveModal, setApproveModal] = useState(null);
   const [approveForm, setApproveForm] = useState({ amountPaid: 0, method: 'cash', reviewNotes: '' });
@@ -147,13 +150,36 @@ export default function Renewals() {
     }
   }
 
-  if (!data) return <p>Loading renewal radar…</p>;
+  if (!data) return <LoadingState label="Loading renewal radar…" rows={4} />;
+  const canCancelOutbox = (m) => ['queued', 'failed'].includes(m.status) && !m.providerMessageId && !m.sendingAt;
 
   return (
     <div>
       <PageHeader
         title="Renewals"
-        subtitle="Expiry is detected with database dates, not the AI"
+        subtitle="Expiry is detected with database dates, not the AI. Reminder drafts are created automatically each day (3 and 7 days before expiry) and are only sent after you approve them."
+        actions={
+          <Button
+            variant="secondary"
+            disabled={expiryBusy}
+            onClick={async () => {
+              setExpiryBusy(true);
+              try {
+                const { data: result } = await api.post('/renewals/run-expiry-check');
+                toast.success(
+                  result.created ? `${result.created} new reminder draft(s) created for review` : 'Expiry check done — no new drafts needed'
+                );
+                await load();
+              } catch (e) {
+                toast.error(e.response?.data?.message || 'Expiry check failed');
+              } finally {
+                setExpiryBusy(false);
+              }
+            }}
+          >
+            {expiryBusy ? 'Checking…' : 'Run expiry check now'}
+          </Button>
+        }
       />
       {!data.geminiConfigured && (
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -522,9 +548,14 @@ export default function Renewals() {
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">{m.messageContent}</p>
                     <p className="mt-1 text-xs text-slate-400">
-                      n8n: {m.n8nDispatchStatus} · {new Date(m.createdAt).toLocaleString('en-PK')}
+                      n8n: {m.n8nDispatchStatus} · {new Date(m.createdAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}
                       {m.lastError ? ` · Error: ${m.lastError}` : ''}
                     </p>
+                    {canCancelOutbox(m) && (
+                      <button type="button" className="mt-1 text-xs font-medium text-red-600 hover:underline" onClick={() => setCancelOutbox(m)}>
+                        Cancel (never sent)
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -610,6 +641,28 @@ export default function Renewals() {
           </form>
         )}
       </Modal>
+      <ReasonDialog
+        open={Boolean(cancelOutbox)}
+        title="Cancel unsent reminder"
+        body={cancelOutbox ? `${cancelOutbox.member?.fullName || 'Member'}: this reminder never reached WhatsApp. Cancelling stops any future send attempt; the record stays in history.` : ''}
+        confirmLabel="Cancel reminder"
+        danger
+        busy={operatorBusy === cancelOutbox?._id}
+        onClose={() => setCancelOutbox(null)}
+        onConfirm={async ({ reason }) => {
+          setOperatorBusy(cancelOutbox._id);
+          try {
+            await api.post(`/renewals/outbox/${cancelOutbox._id}/cancel`, { reason });
+            toast.success('Reminder cancelled');
+            setCancelOutbox(null);
+            await load();
+          } catch (e) {
+            toast.error(e.response?.data?.message || 'Could not cancel the reminder');
+          } finally {
+            setOperatorBusy('');
+          }
+        }}
+      />
     </div>
   );
 }
