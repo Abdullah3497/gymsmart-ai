@@ -3,6 +3,7 @@ import {
   chatwootApiError,
   listMemberChatwootMessages,
   processChatwootWebhook,
+  requeueFailedInboundForMember,
   retryChatwootSync,
   syncMemberContact,
 } from '../services/chatwoot.js';
@@ -13,10 +14,15 @@ export const syncMemberContactRecord = asyncHandler(async (req, res) => {
       gymId: req.gymId,
       memberId: req.params.memberId,
     });
+    const requeuedReplies = await requeueFailedInboundForMember({
+      gymId: req.gymId,
+      memberId: contact.member,
+    });
     res.json({
       ok: true,
       status: contact.status,
       contactId: contact.contactId,
+      requeuedReplies,
     });
   } catch (error) {
     throw chatwootApiError(error);

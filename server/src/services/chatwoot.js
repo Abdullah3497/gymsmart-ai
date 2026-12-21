@@ -318,16 +318,35 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
     ...(contactPhone(member.phone) ? { phone_number: contactPhone(member.phone) } : {}),
   };
 
+  // Chatwoot allows a phone number on only one contact per account. If it rejects the contact
+  // (422, e.g. "Phone number has already been taken" by a stale contact), save it without the
+  // phone so the member's conversation, and any WhatsApp reply waiting on it, is not lost.
+  const writeContact = async (write) => {
+    try {
+      return await write(payload);
+    } catch (error) {
+      if (!(error instanceof ChatwootServiceError) || error.statusCode !== 422 || !payload.phone_number) {
+        throw error;
+      }
+      logEvent('warn', 'chatwoot_contact_phone_rejected', {
+        gymId: gymId.toString(),
+        memberId: memberId.toString(),
+      });
+      const { phone_number: _rejectedPhone, ...withoutPhone } = payload;
+      return write(withoutPhone);
+    }
+  };
+
   try {
     let contact = null;
     if (mapping.contactId) {
       try {
-        contact = await patchChatwootContact(
+        contact = await writeContact((body) => patchChatwootContact(
           config,
           { id: mapping.contactId, contact_inboxes: [{ inbox: { id: config.inboxId }, source_id: mapping.sourceId }] },
-          payload,
+          body,
           fetchImpl
-        );
+        ));
       } catch (error) {
         if (!(error instanceof ChatwootServiceError) || error.statusCode !== 404) throw error;
         mapping.contactId = null;
@@ -341,20 +360,20 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
     if (!contact) {
       const existing = await findChatwootContact(config, identifier, fetchImpl);
       if (existing) {
-        contact = await patchChatwootContact(config, existing, payload, fetchImpl);
+        contact = await writeContact((body) => patchChatwootContact(config, existing, body, fetchImpl));
       } else {
         try {
-          const result = await chatwootRequest(config, accountPath(config, '/contacts'), {
+          const result = await writeContact((body) => chatwootRequest(config, accountPath(config, '/contacts'), {
             method: 'POST',
-            body: payload,
+            body,
             fetchImpl,
-          });
+          }));
           contact = responseObject(result);
         } catch (error) {
           if (!(error instanceof ChatwootServiceError) || error.statusCode !== 409) throw error;
           const duplicate = await findChatwootContact(config, identifier, fetchImpl);
           if (!duplicate) throw error;
-          contact = await patchChatwootContact(config, duplicate, payload, fetchImpl);
+          contact = await writeContact((body) => patchChatwootContact(config, duplicate, body, fetchImpl));
         }
       }
     }
@@ -403,6 +422,37 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
     );
     throw error;
   }
+}
+
+/**
+ * Re-queue a member's incoming WhatsApp messages whose Chatwoot sync failed permanently (for
+ * example because the contact could not be saved). Called after a successful manual contact sync,
+ * so fixing the contact also delivers the replies that were waiting on it. Returns the count.
+ */
+export async function requeueFailedInboundForMember({ gymId, memberId }) {
+  const jobs = await ChatwootInboundSyncJob.find({ gym: gymId, member: memberId, status: 'failed' })
+    .select('_id message')
+    .limit(200);
+  if (!jobs.length) return 0;
+  const now = new Date();
+  await ChatwootInboundSyncJob.updateMany(
+    { _id: { $in: jobs.map((job) => job._id) }, gym: gymId, status: 'failed' },
+    {
+      $set: {
+        status: 'queued',
+        attemptCount: 0,
+        nextAttemptAt: now,
+        lastError: '',
+        leaseId: '',
+        leaseExpiresAt: null,
+      },
+    }
+  );
+  await ChatwootMessage.updateMany(
+    { _id: { $in: jobs.map((job) => job.message) }, gym: gymId, direction: 'incoming', syncStatus: 'failed' },
+    { $set: { syncStatus: 'pending', lastError: '' } }
+  );
+  return jobs.length;
 }
 
 async function mapConversation({ config, contact, member, gymId, fetchImpl }) {

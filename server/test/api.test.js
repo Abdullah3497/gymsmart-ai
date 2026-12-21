@@ -2728,3 +2728,102 @@ test('renewal sync repairs a partially updated expired membership and keeps arch
       await chatwoot.close();
     }
   });
+
+test('Chatwoot contact sync saves the contact without its phone when Chatwoot rejects the number, and manual sync re-queues failed WhatsApp replies', async () => {
+  const calls = [];
+  const chatwoot = await startWahaMock(async (req, res, rawBody) => {
+    const body = rawBody ? JSON.parse(rawBody) : null;
+    calls.push({ method: req.method, path: req.url, body });
+    const reply = (status, payload) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.method === 'GET') return reply(200, { payload: [] });
+    // Chatwoot rejects the number because a stale contact already holds it.
+    if (body?.phone_number) return reply(422, { message: 'Phone number has already been taken' });
+    if (req.method === 'POST' && req.url.endsWith('/contacts')) {
+      return reply(200, {
+        payload: { id: 51, identifier: body?.identifier, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'contact-source-51' }] },
+      });
+    }
+    return reply(200, { id: 51 });
+  });
+  const restoreChatwoot = setChatwootConfig();
+
+  try {
+    const owner = await registerOwner('Chatwoot Phone Conflict Owner');
+    await configureChatwootGym(owner, chatwoot.url);
+    const member = await createMember(owner.token, { fullName: 'Conflict Member', phone: '0300-4445566' });
+
+    const synced = await request(`/integrations/chatwoot/members/${member._id}/sync`, { method: 'POST', token: owner.token });
+    assert.equal(synced.response.status, 200);
+    assert.equal(synced.data.status, 'synced');
+    assert.equal(synced.data.contactId, '51');
+    const creates = calls.filter((call) => call.method === 'POST' && call.path.endsWith('/contacts'));
+    assert.equal(creates.length, 2);
+    assert.equal(creates[0].body.phone_number, '+923004445566');
+    assert.equal('phone_number' in creates[1].body, false, 'retried without the rejected phone');
+    assert.equal(synced.data.requeuedReplies, 0);
+
+    // A reply whose Chatwoot sync failed permanently is re-queued by the next manual sync.
+    const message = await ChatwootMessage.create({
+      gym: owner.gym._id,
+      member: member._id,
+      accountId: `pending:${owner.gym._id}`,
+      conversationId: `pending:${owner.gym._id}:reply-1`,
+      externalId: `waha:${owner.gym._id}:reply-1`,
+      providerMessageId: 'reply-1',
+      direction: 'incoming',
+      private: false,
+      content: 'Member reply that failed to sync',
+      syncStatus: 'failed',
+      lastError: 'chatwoot_http_422',
+    });
+    await ChatwootInboundSyncJob.create({
+      gym: owner.gym._id,
+      member: member._id,
+      message: message._id,
+      providerMessageId: 'reply-1',
+      status: 'failed',
+      attemptCount: 1,
+      nextAttemptAt: null,
+      lastError: 'chatwoot_http_422',
+    });
+    const otherOwner = await registerOwner('Chatwoot Other Gym Owner');
+    const otherMember = await createMember(otherOwner.token, { fullName: 'Other Gym Member' });
+    const otherMessage = await ChatwootMessage.create({
+      gym: otherOwner.gym._id,
+      member: otherMember._id,
+      accountId: `pending:${otherOwner.gym._id}`,
+      conversationId: `pending:${otherOwner.gym._id}:reply-2`,
+      externalId: `waha:${otherOwner.gym._id}:reply-2`,
+      providerMessageId: 'reply-2',
+      direction: 'incoming',
+      private: false,
+      content: 'Other gym reply',
+      syncStatus: 'failed',
+    });
+    await ChatwootInboundSyncJob.create({
+      gym: otherOwner.gym._id,
+      member: otherMember._id,
+      message: otherMessage._id,
+      providerMessageId: 'reply-2',
+      status: 'failed',
+      attemptCount: 1,
+      nextAttemptAt: null,
+    });
+
+    const resynced = await request(`/integrations/chatwoot/members/${member._id}/sync`, { method: 'POST', token: owner.token });
+    assert.equal(resynced.response.status, 200);
+    assert.equal(resynced.data.requeuedReplies, 1);
+    const job = await ChatwootInboundSyncJob.findOne({ message: message._id });
+    assert.equal(job.status, 'queued');
+    assert.equal(job.attemptCount, 0);
+    assert.ok(job.nextAttemptAt <= new Date());
+    assert.equal((await ChatwootMessage.findById(message._id)).syncStatus, 'pending');
+    assert.equal((await ChatwootInboundSyncJob.findOne({ message: otherMessage._id })).status, 'failed', 'other gyms untouched');
+  } finally {
+    restoreChatwoot();
+    await chatwoot.close();
+  }
+});
