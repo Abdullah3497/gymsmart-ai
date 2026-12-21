@@ -6,7 +6,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 
 | Suite | Kind | Command | Result |
 | --- | --- | --- | --- |
-| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **69 / 69 pass** (55 existing + 14 new) |
+| Backend API/unit | Automated, mocked providers, in-memory MongoDB | `cd server && npm test` | **72 / 72 pass** (55 existing + 17 new) |
 | Backend under UTC host timezone | Automated | `TZ=UTC npm test` | **66 / 66 pass** (run before the last 2 tests were added) |
 | Local end-to-end | Local integration: real API process, MongoDB replica set, local n8n/WAHA stand-ins | `cd server && npm run e2e` | **27 / 27 checks pass** |
 | Frontend components | Automated (Vitest + Testing Library) | `cd client && npm test` | **8 / 8 pass** |
@@ -14,7 +14,7 @@ Branch: `production-readiness` (based on `b1384af Initial commit`). Date: 2026-1
 | Dependency audit | `npm audit` | server (prod deps) and client | **0 vulnerabilities** (were 2 critical in each) |
 | Gemini | **Live provider** | one-off script | Valid key answers (`gemini-3-flash-preview`, ~1.4 s); invalid key → `503 GEMINI_AUTH` |
 | Chatwoot | **Live provider** (self-hosted CE 4.21 in Docker) | manual | Contact sync, renewal private notes, and a signed `message_created` webhook accepted (2xx) |
-| WAHA / n8n | **Outbound live**: GymSmart → n8n → WAHA → test phone → signed callback to GymSmart, all verified | | Full chain verified against local stand-ins only |
+| WAHA / n8n | **Live, both directions**: outbound reminder to a test phone with signed callback; inbound reply → GymSmart → Chatwoot |
 | Manual browser testing | **Not performed** | | No browser automation was available in this session |
 
 Failed tests: none.
@@ -70,8 +70,8 @@ Verified through automated API tests and the end-to-end run, not by clicking thr
 | Integration | Status | What is needed |
 | --- | --- | --- |
 | **Gemini** | ✅ Live-verified (valid key works; invalid-key, quota, timeout and outage handling tested) | Consider a stable model instead of `gemini-3-flash-preview` for production |
-| **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): 3 contacts synced, renewal private notes created, signed webhook accepted by GymSmart | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Inbound WhatsApp → Chatwoot still needs a live WAHA inbound message |
-| **WAHA** | ✅ Outbound live-verified on 2026-12-21: renewal reminders approved in GymSmart went through n8n → WAHA Core `default` session (201) and were received on a separate test phone. The n8n "sent" callback was accepted by GymSmart, so the full loop completed (workflow success at 22:07 PKT). Two fixes were needed in the user's n8n: `NODE_FUNCTION_ALLOW_BUILTIN=crypto` on the container, and reading the WEBJS message id as `id._serialized`. Caveat: this workflow calls WAHA directly and keeps the WAHA key in n8n; GymSmart's signed dispatch path and single-gym mode are covered by automated tests only. Inbound WhatsApp → Chatwoot not yet tested live | Test an inbound reply; move the workflow to GymSmart's signed dispatch endpoint (docs/WAHA.md) |
+| **Chatwoot** | ✅ Live-verified against local Chatwoot CE 4.21 (port 3001): contacts synced, renewal private notes created, signed webhook accepted, and a live WhatsApp reply delivered into the member's conversation | For local Docker, Chatwoot needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` (see `docs/CHATWOOT.md`). Chatwoot allows a phone number on only one contact per account; GymSmart now falls back to saving the contact without the phone |
+| **WAHA** | ✅ Live-verified both ways on 2026-12-21. **Outbound:** renewal reminders approved in GymSmart went through n8n → WAHA Core `default` session and were received on a separate test phone; the signed n8n callback was accepted. **Inbound:** a reply from the test phone went WAHA webhook → GymSmart (sender `@lid` resolved to the member's number through WAHA) → Chatwoot conversation. Fixes found by live testing: n8n `NODE_FUNCTION_ALLOW_BUILTIN=crypto` and WEBJS `id._serialized` (user's workflow); `@lid` sender resolution, unique member phone numbers, Chatwoot phone-conflict fallback and failed-reply recovery (GymSmart). Caveat: outbound used the user's workflow that calls WAHA directly; GymSmart's signed dispatch path and single-gym mode are covered by automated tests only | Move the n8n workflow to GymSmart's signed dispatch endpoint (docs/WAHA.md) |
 | **n8n** | ⏸ Verified against a local protocol stand-in only | Running n8n with a workflow that verifies the GymSmart HMAC and calls the signed dispatch (the repo has no workflow export yet) |
 
 ## 5. Security review
@@ -102,8 +102,8 @@ Remaining recommendations (not changed; each is a product or architecture decisi
 
 ## 7. Remaining issues
 
-1. Live n8n verification, plus a live WAHA inbound message flowing through to Chatwoot. Outbound WAHA sends are working:
-   the renewal notes in Chatwoot exist only after WAHA accepted the message.
+1. Replace the user's n8n workflow (which calls WAHA directly and stores the WAHA key in n8n) with one that calls
+   GymSmart's signed dispatch endpoint, then re-verify outbound live. Both WhatsApp directions are otherwise live-verified.
 2. Manual browser and responsive testing on real devices; no browser automation was available.
 3. No n8n workflow export in the repo.
 4. Security recommendations in §5.
