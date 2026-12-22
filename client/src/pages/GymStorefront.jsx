@@ -188,7 +188,15 @@ export default function GymStorefront() {
     ['contact', 'Contact'],
   ].filter(Boolean);
   const infoItems = [
-    gym.address && { icon: MapPin, label: 'Location', value: `${gym.address}${gym.city ? `, ${gym.city}` : ''}` },
+    gym.address && {
+      icon: MapPin,
+      label: 'Location',
+      value: `${gym.address}${gym.city ? `, ${gym.city}` : ''}`,
+      extra: {
+        label: 'Get directions',
+        href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${gym.name}, ${gym.address}${gym.city ? `, ${gym.city}` : ''}`)}`,
+      },
+    },
     gym.openingHours && { icon: Clock, label: 'Opening hours', value: gym.openingHours },
     gym.phone && { icon: Phone, label: 'Phone', value: gym.phone, href: `tel:${gym.phone.replace(/[^\d+]/g, '')}` },
     gym.email && { icon: Mail, label: 'Email', value: gym.email, href: `mailto:${gym.email}` },
@@ -299,7 +307,7 @@ export default function GymStorefront() {
         {infoItems.length > 0 && (
           <section aria-label="Club information" className="relative z-10 mx-auto -mt-8 max-w-6xl px-4">
             <dl className={`grid gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 shadow-card sm:grid-cols-2 ${INFO_COLS[infoItems.length]}`}>
-              {infoItems.map(({ icon: Icon, label, value, href }) => (
+              {infoItems.map(({ icon: Icon, label, value, href, extra }) => (
                 <div key={label} className="flex items-start gap-3 bg-white p-5 sm:[&:nth-child(odd):last-child]:col-span-2 lg:[&:nth-child(odd):last-child]:col-span-1">
                   <span className="rounded-xl bg-teal-50 p-2 text-accent"><Icon size={18} aria-hidden="true" /></span>
                   <div className="min-w-0">
@@ -307,6 +315,16 @@ export default function GymStorefront() {
                     <dd className="mt-0.5 break-words text-sm font-medium text-slate-800">
                       {href ? <a href={href} className="hover:text-accent-dark">{value}</a> : value}
                     </dd>
+                    {extra && (
+                      <a
+                        href={extra.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-accent hover:text-accent-dark"
+                      >
+                        {extra.label} <ArrowRight size={12} aria-hidden="true" />
+                      </a>
+                    )}
                   </div>
                 </div>
               ))}

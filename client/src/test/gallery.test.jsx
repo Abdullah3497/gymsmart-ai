@@ -10,7 +10,7 @@ vi.mock('../api/client.js', () => ({
 vi.mock('../components/PublicChatbot.jsx', () => ({ default: () => null }));
 
 const gymPage = (gallery) => ({
-  gym: { _id: 'g1', name: 'Iron Pulse', slug: 'iron-pulse', city: 'Lahore', facilities: [], services: [], openingHours: 'Mon–Sat 6am–11pm' },
+  gym: { _id: 'g1', name: 'Iron Pulse', slug: 'iron-pulse', city: 'Lahore', address: 'Main Boulevard', facilities: [], services: [], openingHours: 'Mon–Sat 6am–11pm' },
   plans: [],
   trainers: [{ _id: 't1', name: 'Sana Khan', specialization: 'Yoga', experienceYears: 4 }],
   gallery,
@@ -45,6 +45,10 @@ describe('public gym page', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Photo viewer' })).not.toBeInTheDocument();
     expect(screen.getByText('Sana Khan')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /get directions/i })).toHaveAttribute(
+      'href',
+      'https://www.google.com/maps/search/?api=1&query=Iron%20Pulse%2C%20Main%20Boulevard%2C%20Lahore'
+    );
     // Contact form: email is required, phone is optional.
     expect(screen.getByLabelText('Email')).toBeRequired();
     expect(screen.getByLabelText('Email')).toHaveAttribute('type', 'email');
