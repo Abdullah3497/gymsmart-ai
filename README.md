@@ -4,8 +4,10 @@ AI-powered gym management for independent Pakistani gyms. Members, attendance, p
 
 This is a university Web Technologies project implemented as a commercial-style MERN SaaS.
 
-**Status:** runs locally (see setup below). It is not deployed; the
-[Production Deployment Checklist](#production-deployment-checklist) lists what a deployment needs.
+**Live:** https://gymsmart-ai.vercel.app (website) · https://gymsmart-ai-api.vercel.app/api/health (API).
+Free hosting on Vercel with MongoDB Atlas; WhatsApp (WAHA), n8n and Chatwoot run on the gym's own computer.
+See [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md), [docs/TESTING_REPORT.md](./docs/TESTING_REPORT.md) and the
+[submission report template](./docs/SUBMISSION_REPORT.md).
 
 ## Features
 
@@ -53,6 +55,9 @@ a rate-limited chatbot.
 - **Client:** React 18, Vite, Tailwind CSS, React Router, Axios, Recharts, Lucide
 - **Server:** Node.js, Express, MongoDB / Mongoose, JWT, bcrypt, Helmet, rate limiting
 - **AI:** Google Gemini via `@google/generative-ai` (server-side only)
+- **Messaging (local, Docker):** WAHA (WhatsApp), n8n, Chatwoot CE
+- **Testing:** Node.js test runner, mongodb-memory-server, Vitest, Testing Library
+- **Hosting:** Vercel (website and API as two projects), MongoDB Atlas
 
 ## Windows setup
 
@@ -198,7 +203,7 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
 
 ### 1. MongoDB Atlas
 - Create a MongoDB Atlas cluster and database user with read/write access.
-- Allowlist your backend host IP (or configure VPC peering).
+- Allowlist your backend host IP. Serverless and free hosts have no fixed IP, so this deployment allows `0.0.0.0/0` with a dedicated database user (trade-off explained in docs/DEPLOYMENT.md).
 - Set `MONGODB_URI` in the backend environment.
 
 ### 2. Google Gemini API
@@ -208,14 +213,20 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
 - Optional `GEMINI_TIMEOUT_MS` (default 20000). If Gemini is slow, out of quota or misconfigured, AI endpoints return
   `503` with a safe message and every non-AI feature keeps working.
 
-### 3. Backend (Node.js / Express — Render, Railway, Fly.io, or VPS)
-- Deploy `server/` with `npm install --omit=dev` and start command `npm start`. Node.js 20 or newer.
+The live deployment (Vercel + Atlas, with messaging on the gym's computer) is documented step by step in
+[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). The checklist below applies to any host.
+
+### 3. Backend (Node.js / Express — Vercel, Render, Railway, Fly.io, or VPS)
+- Vercel: separate project with root folder `server` (uses `server/api/index.js` and `server/vercel.json`).
+- Other hosts: deploy `server/` with `npm install --omit=dev` and start command `npm start`. Node.js 20.19 or newer.
+- A hosted copy that cannot reach the gym's WAHA/n8n/Chatwoot sets `BACKGROUND_WORKERS=false` (approved messages wait
+  in the database and the gym's own server sends them once), `DNS_SERVERS=system` and `TRUST_PROXY=1`.
 - The server **refuses to start** in production if `JWT_SECRET` is shorter than 32 characters or a placeholder, or if
   `MONGODB_URI` or `CLIENT_ORIGIN` is missing.
 - Health check: `GET /api/health`.
-- Background workers (n8n delivery, Chatwoot sync, renewal recovery) run inside the API process. Their job claims are
-  atomic MongoDB updates, which are designed to prevent double sends across instances. Multi-instance operation has
-  not been load-tested; a single instance is the verified configuration.
+- Background workers (n8n delivery, Chatwoot sync, renewal recovery) run inside the API process unless
+  `BACKGROUND_WORKERS=false`. Their job claims are atomic MongoDB updates, which prevent double sends across
+  instances (tested with two concurrent delivery cycles). The daily routine claims each day per gym atomically.
 - Required production env vars (`server/.env.example`):
   - `NODE_ENV=production`
   - `PORT=5000`
@@ -229,6 +240,7 @@ See [docs/CHATWOOT.md](./docs/CHATWOOT.md) for server-only configuration, contac
   - `WAHA_API_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` (with WAHA Core, also `WAHA_SESSION=default` and `WAHA_SESSION_GYM_ID`; see docs/WAHA.md)
 
 ### 4. Frontend (React / Vite — Vercel, Netlify, or Cloudflare Pages)
+- Vercel: project with root folder `client`, preset Vite; `client/vercel.json` provides the SPA fallback.
 - Build `client/` using `npm run build` (outputs `client/dist/`).
 - Set `VITE_API_URL=https://your-backend-domain.com/api`.
 - Configure SPA fallback rewrites (`/* -> /index.html`) so `/gym/:slug`, `/portal`, and `/app/*` routes load directly.
