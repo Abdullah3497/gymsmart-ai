@@ -325,3 +325,31 @@ test('hosted copy (BACKGROUND_WORKERS=false) skips the WhatsApp alert but still 
     else process.env.BACKGROUND_WORKERS = previous;
   }
 });
+
+test('on serverless hosting (VERCEL set) the email alert is sent before the visitor gets a reply', async () => {
+  const owner = await registerOwner();
+  const gymId = owner.user.gym?._id || owner.user.gym;
+  const gym = await Gym.findById(gymId);
+  await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { inquiryAlertEmail: 'owner@example.test' } });
+  const mails = [];
+  setMailTransportFactory(() => ({ sendMail: async (message) => { mails.push(message); return { messageId: 'x' }; } }));
+  const previous = { VERCEL: process.env.VERCEL, BACKGROUND_WORKERS: process.env.BACKGROUND_WORKERS };
+  process.env.VERCEL = '1';
+  process.env.BACKGROUND_WORKERS = 'false';
+  try {
+    const sent = await request(`/public/gyms/${gym.slug}/inquiries`, {
+      method: 'POST',
+      body: { name: 'Serverless Visitor', email: 'visitor@example.test', message: 'Do you have evening classes?' },
+    });
+    assert.equal(sent.status, 201);
+    // No waiting: by the time the reply arrived the alert had already been sent and recorded.
+    assert.equal(mails.length, 1);
+    assert.equal((await GymInquiry.findById(sent.data.inquiry._id)).emailAlert.status, 'sent');
+    assert.equal(await Notification.countDocuments({ gym: gymId, type: 'inquiry' }), 1);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

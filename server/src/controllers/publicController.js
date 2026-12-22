@@ -212,6 +212,10 @@ export const submitInquiry = asyncHandler(async (req, res) => {
     status: 'new',
   });
 
+  // Serverless hosting (Vercel) may freeze the function as soon as it responds, so alert first there.
+  // Elsewhere alert after responding, so the visitor never waits on WhatsApp. It never throws.
+  const serverless = Boolean(process.env.VERCEL);
+  if (serverless) await alertNewInquiry({ gymId: gym._id, inquiry });
   res.status(201).json({
     ok: true,
     inquiry: {
@@ -221,8 +225,7 @@ export const submitInquiry = asyncHandler(async (req, res) => {
       createdAt: inquiry.createdAt,
     },
   });
-  // After responding, so the visitor never waits on WhatsApp. alertNewInquiry never throws.
-  alertNewInquiry({ gymId: gym._id, inquiry });
+  if (!serverless) alertNewInquiry({ gymId: gym._id, inquiry });
 });
 
 export const listInquiries = asyncHandler(async (req, res) => {
