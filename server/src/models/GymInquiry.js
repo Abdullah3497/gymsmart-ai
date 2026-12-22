@@ -17,6 +17,12 @@ const gymInquirySchema = new mongoose.Schema(
     followUpDate: { type: Date, default: null },
     notes: { type: String, trim: true, default: '', maxlength: 1000 },
     convertedMember: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', default: null },
+    // The owner's WhatsApp alert for this inquiry (see services/inquiryAlerts.js).
+    whatsappAlert: {
+      status: { type: String, enum: ['', 'sending', 'sent', 'failed', 'skipped_limit'], default: '' },
+      at: { type: Date, default: null },
+      errorCode: { type: String, default: '' },
+    },
   },
   { timestamps: true }
 );

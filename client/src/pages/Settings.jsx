@@ -30,6 +30,8 @@ export default function Settings() {
   const [profile, setProfile] = useState({ name: user.name, email: user.email });
   const [pw, setPw] = useState({ currentPassword: '', newPassword: '' });
   const [prefs, setPrefs] = useState(gym?.notificationPrefs || {});
+  const [alertNumber, setAlertNumber] = useState(gym?.inquiryAlertWhatsapp || '');
+  const [savingAlert, setSavingAlert] = useState(false);
   const [chatwoot, setChatwoot] = useState({
     baseUrl: '',
     accountId: '',
@@ -378,6 +380,7 @@ export default function Settings() {
               { key: 'expiryAlerts', label: 'Membership expiry alerts', help: 'Members expiring within 7 days, and memberships that expired yesterday.', fallback: true },
               { key: 'paymentAlerts', label: 'Payment alerts', help: 'Outstanding balances, voids and refunds.', fallback: true },
               { key: 'attendanceDigest', label: 'Daily attendance summary', help: "Yesterday's check-in count each morning.", fallback: false },
+              { key: 'inquiryAlerts', label: 'New inquiries', help: 'Each inquiry sent from your public page contact form.', fallback: true },
             ].map(({ key: k, label, help, fallback }) => (
               <label key={k} className="flex items-start gap-3">
                 <input
@@ -405,6 +408,46 @@ export default function Settings() {
               </label>
             ))}
           </div>
+
+          <form
+            className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingAlert(true);
+              try {
+                const { data } = await api.patch('/settings/gym', { inquiryAlertWhatsapp: alertNumber.trim() });
+                setGym(data);
+                setAlertNumber(data.inquiryAlertWhatsapp || '');
+                toast.success(data.inquiryAlertWhatsapp ? 'Inquiry WhatsApp alerts turned on' : 'Inquiry WhatsApp alerts turned off');
+              } catch (error) {
+                toast.error(error.response?.data?.message || 'Could not save the alert number');
+              } finally {
+                setSavingAlert(false);
+              }
+            }}
+          >
+            <h3 className="text-sm font-semibold">WhatsApp alert for new inquiries</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Each new public-page inquiry is also sent as a WhatsApp message to this number, from your gym's connected
+              WhatsApp. Use your personal or manager's number, not the gym's own WhatsApp number: messages to yourself
+              don't ring. Leave empty to turn it off. At most 20 alerts a day; every inquiry still appears here and in the bell.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <div className="w-full max-w-xs">
+                <Input
+                  id="inquiry-alert-number"
+                  label="Alert number"
+                  inputMode="tel"
+                  placeholder="0300-1234567"
+                  value={alertNumber}
+                  onChange={(e) => setAlertNumber(e.target.value)}
+                />
+              </div>
+              <Button type="submit" disabled={savingAlert || alertNumber.trim() === (gym?.inquiryAlertWhatsapp || '')}>
+                {savingAlert ? 'Saving…' : 'Save number'}
+              </Button>
+            </div>
+          </form>
         </Card>
       )}
 

@@ -10,6 +10,7 @@ const PREF_FOR_TYPE = {
   expiry: 'expiryAlerts',
   payment: 'paymentAlerts',
   attendance: 'attendanceDigest',
+  inquiry: 'inquiryAlerts',
 };
 
 /**

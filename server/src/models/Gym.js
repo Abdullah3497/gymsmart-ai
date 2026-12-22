@@ -42,7 +42,11 @@ const gymSchema = new mongoose.Schema(
       expiryAlerts: { type: Boolean, default: true },
       paymentAlerts: { type: Boolean, default: true },
       attendanceDigest: { type: Boolean, default: false },
+      inquiryAlerts: { type: Boolean, default: true },
     },
+    // Optional number that gets a WhatsApp message (sent from the gym's WAHA session) for each new
+    // public-page inquiry. Empty = off. Owner-only setting.
+    inquiryAlertWhatsapp: { type: String, trim: true, default: '', maxlength: 40 },
     // Membership activation policy: full payment always activates; nothing paid never does
     // (unless the owner records complimentary/credit with a reason). Partial payment is configurable.
     allowPartialActivation: { type: Boolean, default: true },

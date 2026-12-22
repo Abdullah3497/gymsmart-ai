@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 const notificationSchema = new mongoose.Schema(
   {
     gym: { type: mongoose.Schema.Types.ObjectId, ref: 'Gym', required: true, index: true },
-    type: { type: String, enum: ['expiry', 'payment', 'attendance', 'system'], required: true },
+    type: { type: String, enum: ['expiry', 'payment', 'attendance', 'inquiry', 'system'], required: true },
     title: { type: String, required: true, trim: true, maxlength: 160 },
     body: { type: String, trim: true, default: '', maxlength: 1000 },
     link: { type: String, trim: true, default: '', maxlength: 200 },

@@ -5,6 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { signToken, sanitizeUser } from '../middleware/auth.js';
 import { encryptIntegrationSecret } from '../utils/integrationSecrets.js';
 import { slugify } from '../services/gymSlug.js';
+import { normalizePakistaniWhatsAppNumber } from '../services/waha.js';
 
 function validateChatwootUrl(value) {
   let url;
@@ -134,6 +135,7 @@ export const updateGym = asyncHandler(async (req, res) => {
     subscriptionPlan,
     notificationPrefs,
     whatsappAutoReply,
+    inquiryAlertWhatsapp,
     allowPartialActivation,
     staffCanOverrideCheckIn,
   } = req.body;
@@ -145,6 +147,13 @@ export const updateGym = asyncHandler(async (req, res) => {
   if (whatsappAutoReply !== undefined) {
     if (typeof whatsappAutoReply !== 'boolean') throw new AppError('whatsappAutoReply must be true or false', 400);
     gym.whatsappAutoReply = whatsappAutoReply;
+  }
+  if (inquiryAlertWhatsapp !== undefined) {
+    const raw = String(inquiryAlertWhatsapp ?? '').trim();
+    if (raw && !normalizePakistaniWhatsAppNumber(raw)) {
+      throw new AppError('Enter a valid WhatsApp number for inquiry alerts, e.g. 0300-1234567', 400);
+    }
+    gym.inquiryAlertWhatsapp = raw.slice(0, 40);
   }
   if (name !== undefined) gym.name = name;
   if (slug !== undefined) {
@@ -190,7 +199,7 @@ export const updateGym = asyncHandler(async (req, res) => {
   }
   if (subscriptionPlan && req.user.role === 'owner') gym.subscriptionPlan = subscriptionPlan;
   if (notificationPrefs !== undefined) {
-    const allowed = ['expiryAlerts', 'paymentAlerts', 'attendanceDigest'];
+    const allowed = ['expiryAlerts', 'paymentAlerts', 'attendanceDigest', 'inquiryAlerts'];
     if (!notificationPrefs || typeof notificationPrefs !== 'object' || Array.isArray(notificationPrefs)) {
       throw new AppError('Notification preferences are invalid', 400);
     }

@@ -233,6 +233,7 @@ GET/POST `/staff`, PATCH `/staff/:id`, GET `/staff/activity`
 
 ## Settings
 
-PATCH `/settings/gym` (owner)  
+PATCH `/settings/gym` (owner). Also takes `inquiryAlertWhatsapp` (a Pakistani mobile number, or `''` to turn WhatsApp
+inquiry alerts off) and `notificationPrefs.inquiryAlerts` (bell entry for each new inquiry).  
 PATCH `/settings/profile`  
 POST `/settings/password`

@@ -122,6 +122,9 @@ Public storefronts: `/gyms`, `/gym/fitzone-lahore`, `/gym/iron-hub-karachi`.
 The root `/` route remains the GymSmart AI product landing page. A gym storefront is opened only through `/gyms` or `/gym/:slug`.
 Published gym pages include an inquiry form and a rate-limited Gemini public chatbot. The chatbot receives only
 published gym/contact/facility/plan information and does not access member or financial records.
+Each new inquiry appears in the notification bell (Settings → "New inquiries") and, when the owner sets an alert number in
+Settings, is also sent as a WhatsApp message to that number from the gym's WAHA session (at most 20 a day; a failed send
+is recorded on the inquiry and not retried).
 
 Seed data is **fictional**.
 
@@ -139,7 +142,7 @@ docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 
 ## Test status
 
-Last full run: backend 110/110 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 32/32 (`npm test`), production
+Last full run: backend 113/113 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 33/33 (`npm test`), production
 build OK. Browser checks of the gym workspace, every member-portal tab and the trainer pages also passed. All tests use temporary
 in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 

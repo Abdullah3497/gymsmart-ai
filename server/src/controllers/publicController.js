@@ -7,6 +7,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
 import { publicGallery } from './galleryController.js';
+import { alertNewInquiry } from '../services/inquiryAlerts.js';
 
 const PUBLIC_GYM_SELECT =
   'name slug tagline description phone whatsappNumber email address city openingHours logoUrl facilities services publicEnabled';
@@ -217,6 +218,8 @@ export const submitInquiry = asyncHandler(async (req, res) => {
       createdAt: inquiry.createdAt,
     },
   });
+  // After responding, so the visitor never waits on WhatsApp. alertNewInquiry never throws.
+  alertNewInquiry({ gymId: gym._id, inquiry });
 });
 
 export const listInquiries = asyncHandler(async (req, res) => {
