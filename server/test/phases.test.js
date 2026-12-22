@@ -171,6 +171,7 @@ test('Phase 1: public storefront hides private data, enforces tenant isolation, 
     body: {
       name: 'Visitor One',
       phone: '0321-1112233',
+      email: 'visitor@example.com',
       interestedPlan: planB._id,
       message: 'Interested in membership',
     },

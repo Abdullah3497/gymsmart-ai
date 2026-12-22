@@ -8,6 +8,7 @@ import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
 import { publicGallery } from './galleryController.js';
 import { alertNewInquiry } from '../services/inquiryAlerts.js';
+import { cleanEmailAddress } from '../services/mailer.js';
 
 const PUBLIC_GYM_SELECT =
   'name slug tagline description phone whatsappNumber email address city openingHours logoUrl facilities services publicEnabled';
@@ -182,12 +183,14 @@ export const submitInquiry = asyncHandler(async (req, res) => {
   const cleanMessage = String(message || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
 
-  if (!cleanName || !cleanPhone || !cleanMessage) {
-    throw new AppError('Name, phone, and message are required', 400);
+  if (!cleanName || !cleanEmail || !cleanMessage) {
+    throw new AppError('Name, email, and message are required', 400);
   }
-  if (cleanName.length > 120 || cleanPhone.length > 40 || cleanMessage.length > 1000) {
+  if (cleanName.length > 120 || cleanPhone.length > 40 || cleanEmail.length > 160 || cleanMessage.length > 1000) {
     throw new AppError('Inquiry fields exceed maximum length', 400);
   }
+  if (!cleanEmailAddress(cleanEmail)) throw new AppError('Enter a valid email address', 400);
+  if (cleanPhone && !/^[+0-9()\s.-]{7,40}$/.test(cleanPhone)) throw new AppError('Enter a valid phone number, or leave it empty', 400);
 
   let planId = null;
   if (interestedPlan) {

@@ -45,6 +45,10 @@ describe('public gym page', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Photo viewer' })).not.toBeInTheDocument();
     expect(screen.getByText('Sana Khan')).toBeInTheDocument();
+    // Contact form: email is required, phone is optional.
+    expect(screen.getByLabelText('Email')).toBeRequired();
+    expect(screen.getByLabelText('Email')).toHaveAttribute('type', 'email');
+    expect(screen.getByLabelText('Phone / WhatsApp (optional)')).not.toBeRequired();
   });
 
   it('hides the gallery section and nav link when the gym has no photos', async () => {

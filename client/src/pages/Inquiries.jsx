@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarClock, Phone, UserPlus } from 'lucide-react';
+import { CalendarClock, Mail, Phone, UserPlus } from 'lucide-react';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -110,10 +110,17 @@ export default function Inquiries() {
                       )}
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-500">
-                      <a href={`tel:${inq.phone}`} className="inline-flex items-center gap-1 hover:text-accent">
-                        <Phone size={13} /> {inq.phone}
-                      </a>
-                      {inq.email && <span>· {inq.email}</span>}
+                      {inq.phone && (
+                        <a href={`tel:${inq.phone}`} className="inline-flex items-center gap-1 hover:text-accent">
+                          <Phone size={13} /> {inq.phone}
+                        </a>
+                      )}
+                      {inq.email && (
+                        <a href={`mailto:${inq.email}`} className="inline-flex items-center gap-1 hover:text-accent">
+                          {inq.phone && <span aria-hidden="true">·</span>}
+                          <Mail size={13} /> {inq.email}
+                        </a>
+                      )}
                       {inq.interestedPlan && <span>· Interested in {inq.interestedPlan.name}</span>}
                     </p>
                     <p className="mt-3 whitespace-pre-wrap text-sm">{inq.message}</p>
@@ -137,7 +144,7 @@ export default function Inquiries() {
                       <Button variant="secondary" onClick={() => setEditing({ ...inq, followUpDate: dayKeyOf(inq.followUpDate) })}>
                         Update
                       </Button>
-                      <Button onClick={() => setConverting({ inquiry: inq, planId: inq.interestedPlan?._id || plans[0]?._id || '', amountPaid: 0, method: paymentMethods[0] })}>
+                      <Button onClick={() => setConverting({ inquiry: inq, phone: inq.phone || '', planId: inq.interestedPlan?._id || plans[0]?._id || '', amountPaid: 0, method: paymentMethods[0] })}>
                         <UserPlus size={16} /> Convert to member
                       </Button>
                     </div>
@@ -197,6 +204,7 @@ export default function Inquiries() {
               setBusy(true);
               try {
                 const { data } = await api.post(`/inquiries/${converting.inquiry._id}/convert`, {
+                  phone: converting.phone.trim(),
                   planId: converting.planId || undefined,
                   amountPaid: Number(converting.amountPaid || 0),
                   method: converting.method,
@@ -212,8 +220,18 @@ export default function Inquiries() {
             }}
           >
             <p className="text-sm text-slate-500">
-              Creates a member from {converting.inquiry.name} ({converting.inquiry.phone}). Duplicate phone numbers are refused.
+              Creates a member from {converting.inquiry.name}. Each member needs their own phone number (WhatsApp messages
+              are matched by it); a number already used by another member is refused.
             </p>
+            <Input
+              id="cv-phone"
+              label="Member's phone / WhatsApp"
+              type="tel"
+              placeholder="0300-1234567"
+              value={converting.phone}
+              onChange={(e) => setConverting({ ...converting, phone: e.target.value })}
+              required
+            />
             <Select id="cv-plan" label="Plan" value={converting.planId} onChange={(e) => setConverting({ ...converting, planId: e.target.value })}>
               <option value="">No plan yet</option>
               {plans.map((p) => (

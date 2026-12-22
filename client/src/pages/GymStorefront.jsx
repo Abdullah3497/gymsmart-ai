@@ -496,8 +496,8 @@ export default function GymStorefront() {
                   {submitError && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{submitError}</p>}
                   <Input id="inq-name" label="Full name" value={inquiry.name} onChange={(e) => setInquiry({ ...inquiry, name: e.target.value })} required />
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <Input id="inq-phone" label="Phone / WhatsApp" placeholder="0300-1234567" value={inquiry.phone} onChange={(e) => setInquiry({ ...inquiry, phone: e.target.value })} required />
-                    <Input id="inq-email" label="Email (optional)" type="email" value={inquiry.email} onChange={(e) => setInquiry({ ...inquiry, email: e.target.value })} />
+                    <Input id="inq-email" label="Email" type="email" autoComplete="email" placeholder="you@example.com" value={inquiry.email} onChange={(e) => setInquiry({ ...inquiry, email: e.target.value })} required />
+                    <Input id="inq-phone" label="Phone / WhatsApp (optional)" type="tel" autoComplete="tel" placeholder="0300-1234567" value={inquiry.phone} onChange={(e) => setInquiry({ ...inquiry, phone: e.target.value })} />
                   </div>
                   {plans.length > 0 && (
                     <Select id="inq-plan" label="Interested plan (optional)" value={inquiry.interestedPlan} onChange={(e) => setInquiry({ ...inquiry, interestedPlan: e.target.value })}>

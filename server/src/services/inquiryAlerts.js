@@ -28,7 +28,7 @@ export function inquiryAlertText({ gymName, inquiry, planName }) {
     `New inquiry on the ${gymName} public page`,
     '',
     `Name: ${inquiry.name}`,
-    `Phone: ${inquiry.phone}`,
+    inquiry.phone ? `Phone: ${inquiry.phone}` : null,
     inquiry.email ? `Email: ${inquiry.email}` : null,
     planName ? `Interested in: ${planName}` : null,
     `Message: ${shortMessage(inquiry)}`,
@@ -45,7 +45,7 @@ export function inquiryAlertEmail({ gymName, inquiry, planName, replyTo }) {
   const link = inquiriesLink();
   const rows = [
     ['Name', inquiry.name],
-    ['Phone', inquiry.phone],
+    ['Phone', inquiry.phone || ''],
     ['Email', inquiry.email || ''],
     ['Interested in', planName || ''],
   ].filter(([, value]) => value);

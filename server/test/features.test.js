@@ -286,7 +286,7 @@ test('inquiries track follow-ups and convert to a member exactly once without du
   const slug = (await Gym.findById(owner.gym._id)).slug;
   const submitted = await request(`/public/gyms/${slug}/inquiries`, {
     method: 'POST',
-    body: { name: 'Hamza Lead', phone: '0333-1112223', message: 'I want to join next week' },
+    body: { name: 'Hamza Lead', phone: '0333-1112223', email: 'hamza@example.test', message: 'I want to join next week' },
   });
   assert.equal(submitted.response.status, 201, JSON.stringify(submitted.data));
   const inquiryId = submitted.data._id || (await GymInquiry.findOne({ gym: owner.gym._id }))._id;
@@ -308,11 +308,39 @@ test('inquiries track follow-ups and convert to a member exactly once without du
   assert.equal(await Member.countDocuments({ gym: owner.gym._id, fullName: 'Hamza Lead' }), 1);
 
   // A second inquiry from the same phone cannot create a duplicate member.
-  const again = await request(`/public/gyms/${slug}/inquiries`, { method: 'POST', body: { name: 'Hamza Again', phone: '03331112223', message: 'Me again please' } });
+  const again = await request(`/public/gyms/${slug}/inquiries`, { method: 'POST', body: { name: 'Hamza Again', phone: '03331112223', email: 'hamza2@example.test', message: 'Me again please' } });
   const againId = again.data._id || (await GymInquiry.findOne({ gym: owner.gym._id, name: 'Hamza Again' }))._id;
   const dup = await request(`/inquiries/${againId}/convert`, { method: 'POST', token, body: {} });
   assert.equal(dup.response.status, 409);
   assert.notEqual((await GymInquiry.findById(againId)).status, 'converted', 'released after a failed conversion');
+
+  // The public form requires a valid email; phone is optional.
+  for (const body of [
+    { name: 'No Email', phone: '0333-0000001', message: 'Hi' },
+    { name: 'Bad Email', email: 'not-an-email', message: 'Hi' },
+    { name: 'Bad Phone', email: 'ok@example.test', phone: 'call me', message: 'Hi' },
+    { name: 'No Message', email: 'ok@example.test' },
+  ]) {
+    const rejected = await request(`/public/gyms/${slug}/inquiries`, { method: 'POST', body });
+    assert.equal(rejected.response.status, 400, body.name);
+  }
+  const emailOnly = await request(`/public/gyms/${slug}/inquiries`, {
+    method: 'POST',
+    body: { name: 'Email Only', email: 'Email.Only@Example.test', message: 'Ladies timings?' },
+  });
+  assert.equal(emailOnly.response.status, 201, JSON.stringify(emailOnly.data));
+  const stored = await GymInquiry.findOne({ gym: owner.gym._id, name: 'Email Only' });
+  assert.equal(stored.email, 'email.only@example.test');
+  assert.equal(stored.phone, '');
+
+  // Converting an inquiry without a phone needs one from staff; the number entered is used.
+  const noPhone = await request(`/inquiries/${stored._id}/convert`, { method: 'POST', token, body: {} });
+  assert.equal(noPhone.response.status, 400);
+  assert.equal((await GymInquiry.findById(stored._id)).status, 'new', 'released after the refusal');
+  const withPhone = await request(`/inquiries/${stored._id}/convert`, { method: 'POST', token, body: { phone: '0345-5556667' } });
+  assert.equal(withPhone.response.status, 201, JSON.stringify(withPhone.data));
+  assert.equal(withPhone.data.member.phone, '0345-5556667');
+  assert.equal(withPhone.data.member.email, 'email.only@example.test');
 });
 
 test('assistant searches real members, respects permissions, and never sees other gyms', async () => {

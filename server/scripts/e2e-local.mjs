@@ -365,7 +365,7 @@ try {
   });
 
   await check('Visitor', 'inquiry is stored and visible to the owner', async () => {
-    const r = await api(`/public/gyms/${gym.slug}/inquiries`, { method: 'POST', body: { name: 'Walk In', phone: '03211234567', message: 'Fees?', interestedPlan: plan._id } });
+    const r = await api(`/public/gyms/${gym.slug}/inquiries`, { method: 'POST', body: { name: 'Walk In', phone: '03211234567', email: 'walkin@example.test', message: 'Fees?', interestedPlan: plan._id } });
     assert.equal(r.status, 201);
     const inbox = await api('/inquiries', { token: owner });
     assert.equal(inbox.data.length, 1);

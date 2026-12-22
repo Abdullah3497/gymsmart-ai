@@ -4,7 +4,8 @@ const gymInquirySchema = new mongoose.Schema(
   {
     gym: { type: mongoose.Schema.Types.ObjectId, ref: 'Gym', required: true, index: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
-    phone: { type: String, required: true, trim: true, maxlength: 40 },
+    // Optional since the public form asks for email instead; older inquiries all have one.
+    phone: { type: String, trim: true, default: '', maxlength: 40 },
     email: { type: String, trim: true, lowercase: true, default: '', maxlength: 160 },
     interestedPlan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan', default: null },
     message: { type: String, required: true, trim: true, maxlength: 1000 },

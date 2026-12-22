@@ -81,7 +81,7 @@ Renewal dashboard expiry candidates and new draft generation exclude archived me
 | --- | --- | --- |
 | GET | `/public/gyms` | List published gym storefronts |
 | GET | `/public/gyms/:slug` | Public gym details, facilities, services, active plans and approved trainers (name, photo, specialization, qualifications, experience, bio; never phone or email) |
-| POST | `/public/gyms/:slug/inquiries` | Submit a visitor inquiry (rate-limited) |
+| POST | `/public/gyms/:slug/inquiries` | Submit a visitor inquiry (rate-limited): `name`, `email` and `message` required, `phone` and `interestedPlan` optional |
 | GET | `/public/gallery/:id` | Gallery photo bytes (only while the gym's public page is enabled); `gallery[].url` in the gym response points here |
 
 Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /inquiries/:id`.
