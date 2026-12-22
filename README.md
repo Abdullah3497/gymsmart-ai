@@ -124,7 +124,9 @@ Published gym pages include an inquiry form and a rate-limited Gemini public cha
 published gym/contact/facility/plan information and does not access member or financial records.
 Each new inquiry appears in the notification bell (Settings → "New inquiries") and, when the owner sets an alert number in
 Settings, is also sent as a WhatsApp message to that number from the gym's WAHA session (at most 20 a day; a failed send
-is recorded on the inquiry and not retried).
+is recorded on the inquiry and not retried). An alert email address can be set the same way: the email comes from the
+SMTP account in `server/.env` (`SMTP_*`, see `.env.example`) with the visitor's address as Reply-To, so replying
+answers the visitor. Email stays off until SMTP is configured.
 
 Seed data is **fictional**.
 
@@ -142,7 +144,7 @@ docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 
 ## Test status
 
-Last full run: backend 113/113 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 33/33 (`npm test`), production
+Last full run: backend 114/114 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 33/33 (`npm test`), production
 build OK. Browser checks of the gym workspace, every member-portal tab and the trainer pages also passed. All tests use temporary
 in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 

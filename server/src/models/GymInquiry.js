@@ -23,6 +23,11 @@ const gymInquirySchema = new mongoose.Schema(
       at: { type: Date, default: null },
       errorCode: { type: String, default: '' },
     },
+    emailAlert: {
+      status: { type: String, enum: ['', 'sending', 'sent', 'failed', 'skipped_limit'], default: '' },
+      at: { type: Date, default: null },
+      errorCode: { type: String, default: '' },
+    },
   },
   { timestamps: true }
 );

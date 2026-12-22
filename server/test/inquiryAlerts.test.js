@@ -11,10 +11,12 @@ process.env.GEMINI_API_KEY = '';
 process.env.CHATWOOT_CREDENTIAL_ENCRYPTION_KEY = randomUUID().replace(/-/g, '').repeat(2);
 
 import http from 'node:http';
+import nodemailer from 'nodemailer';
 
 const { app } = await import('../src/index.js');
 const { Gym, GymInquiry, MembershipPlan, Notification } = await import('../src/models/index.js');
 const { alertNewInquiry, INQUIRY_WHATSAPP_ALERTS_PER_DAY } = await import('../src/services/inquiryAlerts.js');
+const { setMailTransportFactory } = await import('../src/services/mailer.js');
 const TEST_DB_NAME = 'gymsmart_inquiry_alerts_test';
 let mongo;
 let server;
@@ -55,6 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  setMailTransportFactory(null);
   for (const key of WAHA_KEYS) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
@@ -155,7 +158,7 @@ test('owner alert number: validated, owner-only, private, and each inquiry rings
   assert.equal(bell.permission, 'members');
 
   // Calling again for the same inquiry never sends a second message or a second bell entry.
-  assert.equal(await alertNewInquiry({ gymId, inquiry }), 'duplicate');
+  assert.deepEqual(await alertNewInquiry({ gymId, inquiry }), { whatsapp: 'duplicate', email: 'off' });
   assert.equal(wahaRequests.length, 1);
   assert.equal(await Notification.countDocuments({ gym: gymId, type: 'inquiry' }), 1);
 
@@ -207,7 +210,7 @@ test('a WhatsApp failure never loses the inquiry, and the daily alert cap holds'
     }))
   );
   const extra = await GymInquiry.create({ gym: gymId, name: 'Late', phone: '0300-0000001', message: 'late' });
-  assert.equal(await alertNewInquiry({ gymId, inquiry: extra }), 'skipped_limit');
+  assert.equal((await alertNewInquiry({ gymId, inquiry: extra })).whatsapp, 'skipped_limit');
   assert.equal(wahaRequests.length, 0);
   assert.equal((await GymInquiry.findById(extra._id)).whatsappAlert.status, 'skipped_limit');
 
@@ -216,7 +219,7 @@ test('a WhatsApp failure never loses the inquiry, and the daily alert cap holds'
   const otherGymId = other.user.gym?._id || other.user.gym;
   await request('/settings/gym', { method: 'PATCH', token: other.token, body: { inquiryAlertWhatsapp: '0300-9998877' } });
   const otherInquiry = await GymInquiry.create({ gym: otherGymId, name: 'Other', phone: '0300-0000002', message: 'hi' });
-  assert.equal(await alertNewInquiry({ gymId: otherGymId, inquiry: otherInquiry }), 'failed');
+  assert.equal((await alertNewInquiry({ gymId: otherGymId, inquiry: otherInquiry })).whatsapp, 'failed');
   assert.equal(wahaRequests.length, 0);
 });
 
@@ -228,4 +231,79 @@ test('staff without owner role cannot change the alert number', async () => {
   const login = await request('/auth/login', { method: 'POST', body: { email, password: 'Password123!' } });
   const attempt = await request('/settings/gym', { method: 'PATCH', token: login.data.token, body: { inquiryAlertWhatsapp: '0300-1112233' } });
   assert.equal(attempt.status, 403);
+});
+
+test('email alert: Reply-To is the visitor, nothing sent until SMTP is set up, failures recorded', async () => {
+  const owner = await registerOwner();
+  const gymId = owner.user.gym?._id || owner.user.gym;
+  const gym = await Gym.findById(gymId);
+  const plan = await MembershipPlan.create({ gym: gymId, name: 'Quarterly', pricePkr: 16000, durationDays: 90 });
+
+  // Without SMTP on the server the owner is told, and saving an address sends nothing.
+  for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS']) assert.ok(!process.env[key], `${key} must not be set in tests`);
+  assert.deepEqual((await request('/settings/inquiry-alerts', { token: owner.token })).data, { emailConfigured: false });
+  assert.equal((await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { inquiryAlertEmail: 'not-an-email' } })).status, 400);
+  const saved = await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { inquiryAlertEmail: 'Owner@Example.test' } });
+  assert.equal(saved.data.inquiryAlertEmail, 'owner@example.test');
+  const early = await GymInquiry.create({ gym: gymId, name: 'Early', phone: '0300-0000003', message: 'hello' });
+  assert.equal((await alertNewInquiry({ gymId, inquiry: early })).email, 'off');
+
+  // A test transport builds the real message (headers and all) without sending anything.
+  const mails = [];
+  let fail = false;
+  setMailTransportFactory(() => {
+    const builder = nodemailer.createTransport({ streamTransport: true, buffer: true });
+    return {
+      sendMail: async (message) => {
+        if (fail) throw Object.assign(new Error('Invalid login'), { code: 'EAUTH' });
+        const info = await builder.sendMail(message);
+        mails.push({ message, raw: info.message.toString() });
+        return info;
+      },
+    };
+  });
+  assert.deepEqual((await request('/settings/inquiry-alerts', { token: owner.token })).data, { emailConfigured: true });
+  process.env.CLIENT_ORIGIN = 'http://localhost:5173';
+
+  const sent = await request(`/public/gyms/${gym.slug}/inquiries`, {
+    method: 'POST',
+    body: { name: 'Sara <script>', phone: '0321-7654321', email: 'sara@visitor.test', message: 'Fees for <b>students</b>?', interestedPlan: String(plan._id) },
+  });
+  assert.equal(sent.status, 201);
+  await until(() => GymInquiry.findOne({ _id: sent.data.inquiry._id, 'emailAlert.status': 'sent' }), 'email alert sent');
+  assert.equal(mails.length, 1);
+  const [{ message, raw }] = mails;
+  assert.equal(message.to, 'owner@example.test');
+  assert.equal(message.replyTo, 'sara@visitor.test');
+  assert.match(raw, /^Reply-To: sara@visitor\.test\r?$/m);
+  assert.match(raw, /^To: owner@example\.test\r?$/m);
+  assert.match(raw, /^From: "?Alert Gym \w+ via GymSmart"? <gymsmart@test\.invalid>\r?$/m);
+  assert.ok(message.text.startsWith(`New inquiry on the ${gym.name} public page\n\nName: Sara`));
+  assert.doesNotMatch(raw, /^From: .*sara@visitor/m, 'never sent as the visitor');
+  assert.match(message.subject, /^New inquiry: Sara <script> \(/);
+  assert.ok(message.text.includes('Interested in: Quarterly') && message.text.includes('Reply to this email to answer Sara'));
+  assert.ok(message.html.includes('Sara &lt;script&gt;') && message.html.includes('&lt;b&gt;students&lt;/b&gt;'), 'html is escaped');
+  assert.ok(!message.html.includes('<script>') && !message.html.includes('<b>students'));
+  assert.ok(message.html.includes('http://localhost:5173/inquiries'));
+
+  // A visitor without (or with a malformed) email: no Reply-To, and the email says to call instead.
+  const noEmail = await GymInquiry.create({ gym: gymId, name: 'Ali', phone: '0300-0000004', email: 'bad address@x', message: 'hi' });
+  assert.equal((await alertNewInquiry({ gymId, inquiry: noEmail })).email, 'sent');
+  assert.equal(mails[1].message.replyTo, undefined);
+  assert.doesNotMatch(mails[1].raw, /^Reply-To:/m);
+  assert.ok(mails[1].message.text.includes('did not leave an email address'));
+  assert.equal((await alertNewInquiry({ gymId, inquiry: noEmail })).email, 'duplicate');
+  assert.equal(mails.length, 2);
+
+  // An SMTP failure is recorded and the inquiry is kept.
+  fail = true;
+  const failing = await GymInquiry.create({ gym: gymId, name: 'Zara', phone: '0300-0000005', message: 'hi' });
+  assert.equal((await alertNewInquiry({ gymId, inquiry: failing })).email, 'failed');
+  const stored = await GymInquiry.findById(failing._id);
+  assert.equal(stored.emailAlert.status, 'failed');
+  assert.equal(stored.emailAlert.errorCode, 'EAUTH');
+  assert.equal(stored.status, 'new');
+
+  // The public page never shows the alert email.
+  assert.equal(JSON.stringify((await request(`/public/gyms/${gym.slug}`)).data).includes('owner@example'), false);
 });

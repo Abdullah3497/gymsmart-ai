@@ -32,6 +32,17 @@ export default function Settings() {
   const [prefs, setPrefs] = useState(gym?.notificationPrefs || {});
   const [alertNumber, setAlertNumber] = useState(gym?.inquiryAlertWhatsapp || '');
   const [savingAlert, setSavingAlert] = useState(false);
+  const [alertEmail, setAlertEmail] = useState(gym?.inquiryAlertEmail || '');
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(null);
+
+  useEffect(() => {
+    if (user.role !== 'owner') return;
+    api
+      .get('/settings/inquiry-alerts')
+      .then(({ data }) => setEmailConfigured(Boolean(data.emailConfigured)))
+      .catch(() => setEmailConfigured(null));
+  }, [user.role]);
   const [chatwoot, setChatwoot] = useState({
     baseUrl: '',
     accountId: '',
@@ -408,6 +419,51 @@ export default function Settings() {
               </label>
             ))}
           </div>
+
+          <form
+            className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingEmail(true);
+              try {
+                const { data } = await api.patch('/settings/gym', { inquiryAlertEmail: alertEmail.trim() });
+                setGym(data);
+                setAlertEmail(data.inquiryAlertEmail || '');
+                toast.success(data.inquiryAlertEmail ? 'Inquiry email alerts turned on' : 'Inquiry email alerts turned off');
+              } catch (error) {
+                toast.error(error.response?.data?.message || 'Could not save the alert email');
+              } finally {
+                setSavingEmail(false);
+              }
+            }}
+          >
+            <h3 className="text-sm font-semibold">Email alert for new inquiries</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Each new public-page inquiry is emailed to this address. When the visitor left an email, just press Reply to
+              answer them. Leave empty to turn it off. At most 20 a day.
+            </p>
+            {emailConfigured === false && (
+              <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                Email sending is not set up on the server yet, so no emails go out. Add the SMTP settings to the server's
+                .env file (see .env.example) and restart the API.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <div className="w-full max-w-xs">
+                <Input
+                  id="inquiry-alert-email"
+                  label="Alert email"
+                  type="email"
+                  placeholder={user.email}
+                  value={alertEmail}
+                  onChange={(e) => setAlertEmail(e.target.value)}
+                />
+              </div>
+              <Button type="submit" disabled={savingEmail || alertEmail.trim().toLowerCase() === (gym?.inquiryAlertEmail || '')}>
+                {savingEmail ? 'Saving…' : 'Save email'}
+              </Button>
+            </div>
+          </form>
 
           <form
             className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800"

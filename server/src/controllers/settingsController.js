@@ -6,6 +6,7 @@ import { signToken, sanitizeUser } from '../middleware/auth.js';
 import { encryptIntegrationSecret } from '../utils/integrationSecrets.js';
 import { slugify } from '../services/gymSlug.js';
 import { normalizePakistaniWhatsAppNumber } from '../services/waha.js';
+import { cleanEmailAddress, isMailConfigured } from '../services/mailer.js';
 
 function validateChatwootUrl(value) {
   let url;
@@ -136,6 +137,7 @@ export const updateGym = asyncHandler(async (req, res) => {
     notificationPrefs,
     whatsappAutoReply,
     inquiryAlertWhatsapp,
+    inquiryAlertEmail,
     allowPartialActivation,
     staffCanOverrideCheckIn,
   } = req.body;
@@ -154,6 +156,11 @@ export const updateGym = asyncHandler(async (req, res) => {
       throw new AppError('Enter a valid WhatsApp number for inquiry alerts, e.g. 0300-1234567', 400);
     }
     gym.inquiryAlertWhatsapp = raw.slice(0, 40);
+  }
+  if (inquiryAlertEmail !== undefined) {
+    const raw = String(inquiryAlertEmail ?? '').trim().toLowerCase();
+    if (raw && !cleanEmailAddress(raw)) throw new AppError('Enter a valid email address for inquiry alerts', 400);
+    gym.inquiryAlertEmail = raw;
   }
   if (name !== undefined) gym.name = name;
   if (slug !== undefined) {
@@ -244,4 +251,9 @@ export const changePassword = asyncHandler(async (req, res) => {
   await req.user.save();
   // This device stays signed in with a fresh token.
   res.json({ message: 'Password updated', token: signToken(req.user) });
+});
+
+// Whether email alerts can be sent at all (SMTP configured on the server). Never returns the settings themselves.
+export const inquiryAlertStatus = asyncHandler(async (req, res) => {
+  res.json({ emailConfigured: isMailConfigured() });
 });

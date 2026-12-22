@@ -236,6 +236,7 @@ router.patch('/staff/:id', requireAuth, requireWorkspaceUser, requireRole('owner
 router.get('/staff/activity', requireAuth, requireWorkspaceUser, requireRole('owner'), staff.listStaffActivity);
 
 router.patch('/settings/gym', requireAuth, requireWorkspaceUser, requireRole('owner'), settings.updateGym);
+router.get('/settings/inquiry-alerts', requireAuth, requireWorkspaceUser, requireRole('owner'), settings.inquiryAlertStatus);
 const galleryAccess = [requireAuth, requireWorkspaceUser, requireRole('owner')];
 router.get('/settings/gallery', ...galleryAccess, gallery.listGallery);
 router.post('/settings/gallery', ...galleryAccess, gallery.addGalleryImage);
