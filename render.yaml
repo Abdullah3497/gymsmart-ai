@@ -1,0 +1,47 @@
+# Render Blueprint for the GymSmart AI API (free web service).
+# Secret values are never stored here: Render asks for every `sync: false` value when the Blueprint
+# is created, and they can be changed later under the service's Environment tab.
+services:
+  - type: web
+    name: gymsmart-ai-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # The gym's WhatsApp/n8n/Chatwoot run on the gym's own computer; this hosted copy leaves
+      # message delivery to it (approved messages wait in the database and are sent once, locally).
+      - key: BACKGROUND_WORKERS
+        value: "false"
+      # Use Render's own DNS instead of the Google DNS default meant for local networks.
+      - key: DNS_SERVERS
+        value: system
+      # Render's load balancer sits in front of the app; trust one proxy hop for real client IPs.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      # Optional: email alerts for new inquiries (may be blocked on free hosting plans).
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false

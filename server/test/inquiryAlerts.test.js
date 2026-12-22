@@ -307,3 +307,21 @@ test('email alert: Reply-To is the visitor, nothing sent until SMTP is set up, f
   // The public page never shows the alert email.
   assert.equal(JSON.stringify((await request(`/public/gyms/${gym.slug}`)).data).includes('owner@example'), false);
 });
+
+test('hosted copy (BACKGROUND_WORKERS=false) skips the WhatsApp alert but still rings the bell', async () => {
+  const owner = await registerOwner();
+  const gymId = owner.user.gym?._id || owner.user.gym;
+  useFakeWaha(gymId);
+  await request('/settings/gym', { method: 'PATCH', token: owner.token, body: { inquiryAlertWhatsapp: '0300-1112233' } });
+  const previous = process.env.BACKGROUND_WORKERS;
+  process.env.BACKGROUND_WORKERS = 'false';
+  try {
+    const inquiry = await GymInquiry.create({ gym: gymId, name: 'Online Visitor', email: 'v@example.test', message: 'hi' });
+    assert.deepEqual(await alertNewInquiry({ gymId, inquiry }), { whatsapp: 'off', email: 'off' });
+    assert.equal(wahaRequests.length, 0);
+    assert.equal(await Notification.countDocuments({ gym: gymId, type: 'inquiry' }), 1);
+  } finally {
+    if (previous === undefined) delete process.env.BACKGROUND_WORKERS;
+    else process.env.BACKGROUND_WORKERS = previous;
+  }
+});

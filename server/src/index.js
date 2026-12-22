@@ -1,7 +1,5 @@
 import dns from 'node:dns';
-
-dns.setServers(['8.8.8.8', '8.8.4.4']);
-import { productionConfigProblems } from './config/env.js';
+import { backgroundWorkersEnabled, dnsServersFromEnv, productionConfigProblems } from './config/env.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -12,10 +10,11 @@ import { fileURLToPath } from 'url';
 import { connectDb } from './config/db.js';
 import api from './routes/index.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
-import { startN8nDeliveryWorker } from './services/n8nWebhook.js';
-import { startChatwootSyncWorker } from './services/chatwoot.js';
-import { startRenewalRecoveryWorker } from './services/renewalRecovery.js';
-import { startDailyJobsWorker } from './services/dailyJobs.js';
+import { startBackgroundWorkers } from './workers.js';
+
+// config/env.js (imported above) has already loaded .env, so DNS_SERVERS is available here.
+const dnsServers = dnsServersFromEnv();
+if (dnsServers) dns.setServers(dnsServers);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,7 +73,9 @@ app.use(
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'GymSmart AI API' });
+  // messaging: whether this instance delivers WhatsApp/Chatwoot work itself ('local') or leaves it
+  // to the gym's local server ('handled-locally'). No configuration details are exposed.
+  res.json({ ok: true, service: 'GymSmart AI API', messaging: backgroundWorkersEnabled() ? 'local' : 'handled-locally' });
 });
 
 app.use('/api', api);
@@ -95,12 +96,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   connectDb(process.env.MONGODB_URI)
     .then(() => {
-      startN8nDeliveryWorker();
-      startChatwootSyncWorker();
-      startRenewalRecoveryWorker();
-      startDailyJobsWorker();
+      const workers = startBackgroundWorkers();
       app.listen(port, () => {
         console.log(`GymSmart AI API listening on http://localhost:${port}`);
+        console.log(`Background workers: ${workers.join(', ')}`);
       });
     })
     .catch((err) => {

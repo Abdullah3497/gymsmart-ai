@@ -1,6 +1,7 @@
 import { Gym, GymInquiry, MembershipPlan } from '../models/index.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { cleanEmailAddress, isMailConfigured, sendMail } from './mailer.js';
+import { backgroundWorkersEnabled } from '../config/env.js';
 import { notify } from './notifications.js';
 import { normalizePakistaniWhatsAppNumber, sendWahaText } from './waha.js';
 
@@ -127,7 +128,8 @@ export async function alertNewInquiry({ gymId, inquiry, fetchImpl = fetch, now =
 
     const alertEmail = cleanEmailAddress(gym.inquiryAlertEmail);
     const [whatsapp, email] = await Promise.all([
-      normalizePakistaniWhatsAppNumber(gym.inquiryAlertWhatsapp || '')
+      // WhatsApp goes through the gym's locally hosted WAHA, which a hosted copy cannot reach.
+      backgroundWorkersEnabled() && normalizePakistaniWhatsAppNumber(gym.inquiryAlertWhatsapp || '')
         ? runChannel({
             gymId, inquiry, field: 'whatsappAlert', now,
             send: () => sendWahaText({ gymId, phone: gym.inquiryAlertWhatsapp, text: inquiryAlertText({ gymName: gym.name, inquiry, planName }), fetchImpl }),

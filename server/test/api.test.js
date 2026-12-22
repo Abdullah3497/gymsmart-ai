@@ -13,6 +13,7 @@ import {
   ChatwootSyncJob,
   ChatwootWebhookReceipt,
   FollowUp,
+  Gym,
   Member,
   Membership,
   OutboundMessage,
@@ -3216,4 +3217,108 @@ test('AI auto-reply combines quick messages; the Chatwoot assignee (AI agent, pe
     await waha.close();
     await chatwoot.close();
   }
+});
+
+// ---- Deployment: a hosted copy (BACKGROUND_WORKERS=false) next to the gym's local server ----
+
+test('worker plan: local default runs every worker; hosted mode runs only the daily routine', async () => {
+  const { startBackgroundWorkers } = await import('../src/workers.js');
+  const { backgroundWorkersEnabled, dnsServersFromEnv, productionConfigProblems } = await import('../src/config/env.js');
+  const run = (env) => {
+    const called = [];
+    const starters = Object.fromEntries(['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery'].map((n) => [n, () => called.push(n)]));
+    const names = startBackgroundWorkers({ env, starters });
+    assert.deepEqual(names, called);
+    return called;
+  };
+  // Unset (every existing local .env) behaves exactly as before.
+  assert.deepEqual(run({}), ['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery']);
+  for (const on of ['true', 'TRUE', '1', 'on', 'yes', ' true ']) assert.equal(run({ BACKGROUND_WORKERS: on }).length, 4, on);
+  for (const off of ['false', 'False', '0', 'off', 'no']) assert.deepEqual(run({ BACKGROUND_WORKERS: off }), ['dailyJobs'], off);
+  // A typo never turns messaging on by accident, and production refuses to start on it.
+  assert.deepEqual(run({ BACKGROUND_WORKERS: 'flase' }), ['dailyJobs']);
+  assert.equal(backgroundWorkersEnabled({ BACKGROUND_WORKERS: 'flase' }), false);
+  const base = { JWT_SECRET: 'x'.repeat(40), MONGODB_URI: 'mongodb://db', CLIENT_ORIGIN: 'https://app.example' };
+  assert.deepEqual(productionConfigProblems({ ...base, BACKGROUND_WORKERS: 'false' }), []);
+  assert.deepEqual(productionConfigProblems(base), []);
+  assert.deepEqual(productionConfigProblems({ ...base, BACKGROUND_WORKERS: 'flase' }), ['BACKGROUND_WORKERS must be true or false']);
+
+  // DNS: unset keeps the previous Google DNS behaviour; "system" leaves the host resolver alone.
+  assert.deepEqual(dnsServersFromEnv({}), ['8.8.8.8', '8.8.4.4']);
+  assert.equal(dnsServersFromEnv({ DNS_SERVERS: 'system' }), null);
+  assert.equal(dnsServersFromEnv({ DNS_SERVERS: 'SYSTEM' }), null);
+  assert.deepEqual(dnsServersFromEnv({ DNS_SERVERS: '1.1.1.1, 9.9.9.9' }), ['1.1.1.1', '9.9.9.9']);
+});
+
+test('hosted mode stores approvals without sending; the local server then delivers each exactly once', async () => {
+  let requests = 0;
+  const webhook = createServer(async (req, res) => {
+    for await (const _chunk of req);
+    requests += 1;
+    res.statusCode = 204;
+    res.end();
+  });
+  webhook.listen(0, '127.0.0.1');
+  await once(webhook, 'listening');
+  const restore = setN8nConfig({ url: `http://127.0.0.1:${webhook.address().port}/renewals` });
+  const previous = process.env.BACKGROUND_WORKERS;
+  try {
+    // --- Hosted copy ---
+    process.env.BACKGROUND_WORKERS = 'false';
+    const owner = await registerOwner();
+    const health = await request('/health');
+    assert.equal(health.data.messaging, 'handled-locally');
+    const draft = await createDraft(owner);
+    const approval = await request(`/renewals/follow-ups/${draft._id}/approve`, { method: 'POST', token: owner.token, body: {} });
+    assert.equal(approval.response.status, 200, JSON.stringify(approval.data));
+    const outboxId = approval.data.outbound._id;
+    let outbox = await OutboundMessage.findById(outboxId);
+    assert.equal(outbox.status, 'queued');
+    assert.equal(requests, 0, 'the hosted copy never contacts n8n');
+
+    const dashboard = await request('/renewals', { token: owner.token });
+    assert.equal(dashboard.data.messagingOnThisServer, false);
+
+    const member = await createMember(owner.token);
+    const sync = await request(`/integrations/chatwoot/members/${member._id}/sync`, { method: 'POST', token: owner.token });
+    assert.equal(sync.response.status, 503);
+    assert.match(sync.data.message, /gym's own server/);
+
+    // --- Local server comes back: two delivery cycles race, one dispatch happens ---
+    process.env.BACKGROUND_WORKERS = 'true';
+    assert.equal((await request('/health')).data.messaging, 'local');
+    assert.equal((await request('/renewals', { token: owner.token })).data.messagingOnThisServer, true);
+    const results = await Promise.all([deliverPendingN8nEvents(), deliverPendingN8nEvents()]);
+    assert.equal(results.reduce((sum, r) => sum + r.acknowledged, 0), 1, JSON.stringify(results));
+    assert.equal(requests, 1, 'delivered exactly once');
+    outbox = await OutboundMessage.findById(outboxId);
+    assert.equal(outbox.n8nDispatchStatus, 'acknowledged');
+    assert.equal(await deliverPendingN8nEvents().then((r) => r.attempted), 0, 'nothing left to send');
+  } finally {
+    if (previous === undefined) delete process.env.BACKGROUND_WORKERS;
+    else process.env.BACKGROUND_WORKERS = previous;
+    restore();
+    webhook.close();
+    await once(webhook, 'close');
+  }
+});
+
+test('daily routine is safe when the local and hosted servers run it at the same moment', async () => {
+  const { runDailyJobs } = await import('../src/services/dailyJobs.js');
+  const owner = await registerOwner();
+  const plan = await createPlan(owner.token);
+  // A member expiring in two days gets one reminder draft, however many servers run the routine.
+  await request('/members', {
+    method: 'POST',
+    token: owner.token,
+    body: { fullName: 'Twin Run', phone: '0300-7778881', planId: plan._id, membershipStartDate: gymDateKey(addGymDays(new Date(), -28)), amountPaid: plan.pricePkr, method: 'cash' },
+  });
+  await Gym.updateOne({ _id: owner.user.gym?._id || owner.user.gym }, { $set: { lastDailyRunKey: '' } });
+  const [a, b] = await Promise.all([runDailyJobs(), runDailyJobs()]);
+  assert.equal(a.gyms + b.gyms, (await Gym.countDocuments()), 'each gym ran once in total');
+  const gymId = owner.user.gym?._id || owner.user.gym;
+  const drafts = await FollowUp.countDocuments({ gym: gymId });
+  const again = await runDailyJobs();
+  assert.equal(again.gyms, 0, 'already done today');
+  assert.equal(await FollowUp.countDocuments({ gym: gymId }), drafts, 'no duplicate drafts');
 });

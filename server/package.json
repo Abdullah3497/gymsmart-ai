@@ -10,6 +10,9 @@
     "test": "node --test",
     "e2e": "node scripts/e2e-local.mjs"
   },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
     "bcryptjs": "^2.4.3",

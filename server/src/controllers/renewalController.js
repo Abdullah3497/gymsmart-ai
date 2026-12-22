@@ -8,6 +8,7 @@ import { createMembershipForMember, expiryBuckets, syncExpiredMemberships } from
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { gymDateKey, startOfGymDay } from '../utils/dates.js';
 import { runDailyJobsForGym } from '../services/dailyJobs.js';
+import { backgroundWorkersEnabled } from '../config/env.js';
 import { approveFollowUp as approveFollowUpRecord, rejectFollowUp as rejectFollowUpRecord, transitionOutboundMessage } from '../services/renewalDispatch.js';
 
 export const renewalDashboard = asyncHandler(async (req, res) => {
@@ -42,6 +43,8 @@ export const renewalDashboard = asyncHandler(async (req, res) => {
     followUps,
     renewalRequests,
     geminiConfigured: isGeminiConfigured(),
+    // false on a hosted copy: approved messages wait here and the gym's local server sends them.
+    messagingOnThisServer: backgroundWorkersEnabled(),
   });
 });
 

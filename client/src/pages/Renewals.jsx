@@ -186,6 +186,12 @@ export default function Renewals() {
           GEMINI_API_KEY is not set. You can still view expiring members and renew them. Reminder generation is paused.
         </div>
       )}
+      {data.messagingOnThisServer === false && (
+        <div className="mb-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200">
+          This is the online version. Approving a reminder saves it here; WhatsApp messages are sent by the gym's own
+          server (WhatsApp, n8n and Chatwoot) the next time it is running, never twice.
+        </div>
+      )}
       <div className="mb-6 grid gap-4 sm:grid-cols-4">
         {[
           ['Today', data.counts.expiringToday],

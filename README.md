@@ -144,7 +144,7 @@ docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 
 ## Test status
 
-Last full run: backend 114/114 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 33/33 (`npm test`), production
+Last full run: backend 118/118 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 35/35 (`npm test`), production
 build OK. Browser checks of the gym workspace, every member-portal tab and the trainer pages also passed. All tests use temporary
 in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 

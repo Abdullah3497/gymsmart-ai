@@ -1,4 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { AppError } from '../utils/AppError.js';
+import { backgroundWorkersEnabled } from '../config/env.js';
 import {
   chatwootApiError,
   listMemberChatwootMessages,
@@ -8,7 +10,12 @@ import {
   syncMemberContact,
 } from '../services/chatwoot.js';
 
+export const LOCAL_ONLY_MESSAGE =
+  'Chatwoot and WhatsApp run on the gym\'s own server, which this online version does not connect to. Use the app on the gym\'s computer to sync contacts.';
+
 export const syncMemberContactRecord = asyncHandler(async (req, res) => {
+  // A hosted copy (BACKGROUND_WORKERS=false) cannot reach the locally hosted Chatwoot.
+  if (!backgroundWorkersEnabled()) throw new AppError(LOCAL_ONLY_MESSAGE, 503);
   try {
     const contact = await syncMemberContact({
       gymId: req.gymId,
