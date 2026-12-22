@@ -2,6 +2,7 @@ import { Member, Attendance, Payment, ActivityLog, FollowUp } from '../models/in
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { syncExpiredMemberships } from '../services/membershipService.js';
 import { outstandingSummary } from '../services/paymentLedger.js';
+import { trainerDashboardStats } from '../services/trainers.js';
 import {
   addGymDays,
   addDays,
@@ -111,6 +112,8 @@ export const overview = asyncHandler(async (req, res) => {
 
   const canFinance =
     req.user.role === 'owner' || req.user.permissions?.payments || req.user.permissions?.reports;
+  const canTrainers = req.user.role === 'owner' || Boolean(req.user.permissions?.trainers);
+  const trainerStats = canTrainers ? await trainerDashboardStats(gymId) : null;
 
   res.json({
     stats: {
@@ -125,6 +128,7 @@ export const overview = asyncHandler(async (req, res) => {
       followUpsNeeded,
     },
     canFinance,
+    trainerStats,
     revenueChart: canFinance ? revenueChart : [],
     attendanceChart,
     membershipDistribution: statusGroups.map((g) => ({

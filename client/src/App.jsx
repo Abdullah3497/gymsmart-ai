@@ -13,6 +13,8 @@ const Register = lazy(() => import('./pages/Register.jsx'));
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 const Members = lazy(() => import('./pages/Members.jsx'));
 const MemberDetail = lazy(() => import('./pages/MemberDetail.jsx'));
+const Trainers = lazy(() => import('./pages/Trainers.jsx'));
+const TrainerDetail = lazy(() => import('./pages/TrainerDetail.jsx'));
 const Plans = lazy(() => import('./pages/Plans.jsx'));
 const Attendance = lazy(() => import('./pages/Attendance.jsx'));
 const Payments = lazy(() => import('./pages/Payments.jsx'));
@@ -67,6 +69,22 @@ export default function App() {
           element={
             <ProtectedRoute permission="members">
               <MemberDetail />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="trainers"
+          element={
+            <ProtectedRoute permission="trainers">
+              <Trainers />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="trainers/:id"
+          element={
+            <ProtectedRoute permission="trainers">
+              <TrainerDetail />
             </ProtectedRoute>
           }
         />

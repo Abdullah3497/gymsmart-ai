@@ -22,3 +22,7 @@ export { Product } from './Product.js';
 export { PosSale } from './PosSale.js';
 export { Notification } from './Notification.js';
 export { Expense, EXPENSE_CATEGORIES } from './Expense.js';
+export { Trainer, TRAINER_STATUSES } from './Trainer.js';
+export { TrainerAssignment, ASSIGNMENT_END_REASONS } from './TrainerAssignment.js';
+export { TrainingSession, SESSION_STATUSES, BLOCKING_SESSION_STATUSES } from './TrainingSession.js';
+export { TrainerAttendance } from './TrainerAttendance.js';

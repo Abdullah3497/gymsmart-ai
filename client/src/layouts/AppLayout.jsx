@@ -18,6 +18,7 @@ import {
   Inbox,
   ExternalLink,
   Wallet,
+  Dumbbell,
 } from 'lucide-react';
 import NotificationBell from '../components/NotificationBell.jsx';
 import { useFavicon } from '../hooks/useFavicon.js';
@@ -31,6 +32,7 @@ const links = [
   { to: '/app/inquiries', label: 'Inquiries', icon: Inbox, permission: 'members' },
   { to: '/app/plans', label: 'Plans', icon: BadgePercent, permission: 'plans' },
   { to: '/app/attendance', label: 'Attendance', icon: CalendarCheck, permission: 'attendance' },
+  { to: '/app/trainers', label: 'Trainers', icon: Dumbbell, permission: 'trainers' },
   { to: '/app/payments', label: 'Payments', icon: CreditCard, permission: 'payments' },
   { to: '/app/pos', label: 'POS & Stock', icon: ShoppingBag, permission: 'pos' },
   { to: '/app/renewals', label: 'Renewals', icon: Sparkles, permission: 'renewals' },

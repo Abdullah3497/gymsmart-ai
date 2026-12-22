@@ -4,6 +4,7 @@ import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { AlertTriangle, CheckCircle2, PauseCircle, Snowflake } from 'lucide-react';
+import MemberTrainerCard from '../components/MemberTrainerCard.jsx';
 import {
   BackLink,
   Badge,
@@ -377,6 +378,7 @@ export default function MemberDetail() {
             ))}
           </ul>
         </Card>
+        <MemberTrainerCard member={member} />
         <Card className="p-5 lg:col-span-3">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>

@@ -89,6 +89,18 @@ export function requirePermission(key) {
   };
 }
 
+/** Allows owners and staff holding any one of the listed permissions. */
+export function requireAnyPermission(...keys) {
+  return (req, _res, next) => {
+    if (!req.user) throw new AppError('You do not have permission to perform this action', 403);
+    if (req.user.role === 'owner') return next();
+    if (!keys.some((key) => req.user.permissions?.[key])) {
+      throw new AppError(`Missing permission: ${keys.join(' or ')}`, 403);
+    }
+    next();
+  };
+}
+
 export function sanitizeUser(user) {
   const obj = user.toObject ? user.toObject() : { ...user };
   delete obj.passwordHash;

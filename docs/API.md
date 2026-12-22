@@ -18,7 +18,7 @@ Gym identity is taken from the JWT (`user.gym`). Clients must never send a gym I
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/dashboard` | Live aggregates. Revenue hidden without payments/reports (unless owner). |
+| GET | `/dashboard` | Live aggregates. Revenue hidden without payments/reports (unless owner). `trainerStats` is `null` without the trainers permission. |
 
 ## Members
 
@@ -80,7 +80,7 @@ Renewal dashboard expiry candidates and new draft generation exclude archived me
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/public/gyms` | List published gym storefronts |
-| GET | `/public/gyms/:slug` | Public gym details, facilities, services, and active plans |
+| GET | `/public/gyms/:slug` | Public gym details, facilities, services, active plans and approved trainers (name, photo, specialization, qualifications, experience, bio; never phone or email) |
 | POST | `/public/gyms/:slug/inquiries` | Submit a visitor inquiry (rate-limited) |
 
 Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /inquiries/:id`.
@@ -182,6 +182,38 @@ DELETE `/ai/conversations/:id` — deletes one of your chats
 DELETE `/ai/conversations` — deletes all of your chats  
 GET `/ai/insights`  
 GET `/ai/tools`
+
+## Trainers (`trainers` permission)
+
+Trainers belong to one gym and have no login. Every ID is checked against the caller's gym (another gym's records
+return 404). Dates are `YYYY-MM-DD` and times `HH:MM`, both in Pakistan time.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/trainers?q&status=current\|active\|inactive\|archived\|all&specialization` | List with assigned-member count, today's sessions and today's attendance |
+| POST | `/trainers` | Create: `name`, `phone` required; `email`, `photoUrl` (http/https), `specialization`, `qualifications`, `experienceYears`, `joiningDate`, `status`, `showOnPublicPage`, `bio`, `availability: [{ day 0-6, start, end }]` |
+| GET | `/trainers/:id` | Profile, assigned members, assignment history, session counts, upcoming and past sessions, today's attendance |
+| PATCH | `/trainers/:id` | Partial update (not for archived trainers) |
+| POST | `/trainers/:id/archive` | Refused (409) while upcoming sessions exist; ends active assignments and hides from the public page |
+| POST | `/trainers/:id/restore` | Restores as inactive |
+| POST | `/trainers/:id/check-in`, `/trainers/:id/check-out` | Today's trainer attendance (one record per day; active trainers only) |
+| GET | `/trainers/:id/attendance?month=YYYY-MM` | Records and summary for a month |
+| GET | `/trainer-attendance?date=` | Every trainer's record for a day |
+| GET | `/trainer-attendance/monthly?month=` | Monthly summary per trainer |
+| GET | `/trainers/report?from&to` | Per-trainer sessions by status, training minutes, completion rate, attendance, assigned members |
+| GET | `/trainers/member-options?q` | Member picker: name, code and status only |
+| GET | `/members/:id/trainer` | Current trainer, history and sessions (`members` **or** `trainers` permission) |
+| POST | `/members/:id/trainer` | Assign or reassign `{ trainerId, notes }`; one current trainer per member |
+| DELETE | `/members/:id/trainer` | Remove the current trainer (kept in history) |
+| GET | `/training-sessions?from&to&trainerId&memberId&status` | Range of up to 62 days, or the latest 100 for a trainer or member |
+| POST | `/training-sessions` | Book `{ trainerId, memberId, date, time, durationMinutes 15-240, notes }`: future only, inside working hours if set, no overlap for the trainer or the member (409) |
+| POST | `/training-sessions/:id/reschedule` | `{ date, time, durationMinutes }` with the same checks; the old time is kept |
+| POST | `/training-sessions/:id/complete`, `/missed` | Only scheduled sessions that have started; records who and when; optional `notes` |
+| POST | `/training-sessions/:id/cancel` | `{ reason }` required; records who and when |
+| PATCH | `/training-sessions/:id/notes` | Edit notes on any session |
+
+Archiving a member ends their trainer assignment and cancels their future sessions; deleting a member removes their
+training records. The AI assistant answers trainer and session questions only for users with the trainers permission.
 
 ## Staff (owner)
 

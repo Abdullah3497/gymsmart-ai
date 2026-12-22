@@ -21,6 +21,7 @@ import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { assertPhoneAvailable } from '../utils/memberPhone.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { logActivity } from '../services/activity.js';
+import { deleteMemberTrainingRecords, releaseArchivedMember } from '../services/trainers.js';
 import { buildMembershipBalances } from '../services/paymentLedger.js';
 import {
   cancelMembership,
@@ -272,6 +273,8 @@ export const archiveMember = asyncHandler(async (req, res) => {
       }
     ),
   ]);
+  // Archived members keep their training history, but lose their trainer and future sessions.
+  await releaseArchivedMember(req.gymId, member._id, req.user._id);
   await logActivity(req.gymId, req.user._id, 'Archived member', 'Member', member._id);
   res.json({ message: 'Member archived', member });
 });
@@ -302,6 +305,7 @@ export const deleteMember = asyncHandler(async (req, res) => {
     ChatwootSyncJob.deleteMany({ gym: req.gymId, member: member._id }),
     ChatwootInboundSyncJob.deleteMany({ gym: req.gymId, member: member._id }),
     RenewalRequest.deleteMany({ gym: req.gymId, member: member._id }),
+    deleteMemberTrainingRecords(req.gymId, member._id),
   ]);
   await member.deleteOne();
   await logActivity(req.gymId, req.user._id, 'Deleted member', 'Member', req.params.id);

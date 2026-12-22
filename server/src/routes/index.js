@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
+  requireAnyPermission,
   requireAuth,
   requireMember,
   requirePermission,
@@ -23,6 +24,7 @@ import * as pub from '../controllers/publicController.js';
 import * as portal from '../controllers/portalController.js';
 import * as pos from '../controllers/posController.js';
 import * as reports from '../controllers/reportController.js';
+import * as trainers from '../controllers/trainerController.js';
 
 const router = Router();
 
@@ -187,6 +189,32 @@ router.post(
   requirePermission('renewals'),
   chatwoot.retryOutboundSync
 );
+
+// Trainers (trainers are gym records, not logins). Managing them needs the "trainers" permission.
+const trainerAccess = [requireAuth, requireWorkspaceUser, requirePermission('trainers')];
+router.get('/trainers', ...trainerAccess, trainers.listTrainers);
+router.post('/trainers', ...trainerAccess, trainers.createTrainer);
+router.get('/trainers/report', ...trainerAccess, trainers.trainerReport);
+router.get('/trainers/member-options', ...trainerAccess, trainers.memberOptions);
+router.get('/trainer-attendance', ...trainerAccess, trainers.dailyTrainerAttendance);
+router.get('/trainer-attendance/monthly', ...trainerAccess, trainers.monthlyTrainerAttendance);
+router.get('/trainers/:id', ...trainerAccess, trainers.getTrainer);
+router.patch('/trainers/:id', ...trainerAccess, trainers.updateTrainer);
+router.post('/trainers/:id/archive', ...trainerAccess, trainers.archiveTrainer);
+router.post('/trainers/:id/restore', ...trainerAccess, trainers.restoreTrainer);
+router.post('/trainers/:id/check-in', ...trainerAccess, trainers.trainerCheckIn);
+router.post('/trainers/:id/check-out', ...trainerAccess, trainers.trainerCheckOut);
+router.get('/trainers/:id/attendance', ...trainerAccess, trainers.trainerAttendanceHistory);
+router.get('/members/:id/trainer', requireAuth, requireWorkspaceUser, requireAnyPermission('members', 'trainers'), trainers.getMemberTrainer);
+router.post('/members/:id/trainer', ...trainerAccess, trainers.assignMemberTrainer);
+router.delete('/members/:id/trainer', ...trainerAccess, trainers.removeMemberTrainer);
+router.get('/training-sessions', ...trainerAccess, trainers.listSessions);
+router.post('/training-sessions', ...trainerAccess, trainers.createSession);
+router.post('/training-sessions/:id/reschedule', ...trainerAccess, trainers.rescheduleSession);
+router.post('/training-sessions/:id/complete', ...trainerAccess, trainers.completeSession);
+router.post('/training-sessions/:id/missed', ...trainerAccess, trainers.markSessionMissed);
+router.post('/training-sessions/:id/cancel', ...trainerAccess, trainers.cancelSession);
+router.patch('/training-sessions/:id/notes', ...trainerAccess, trainers.updateSessionNotes);
 
 router.get('/reports/finance', requireAuth, requireWorkspaceUser, requirePermission('reports'), reports.finance);
 router.get('/exports/members.csv', requireAuth, requireWorkspaceUser, requirePermission('members'), reports.exportMembers);

@@ -1,9 +1,21 @@
-import { Member, Attendance, Payment, FollowUp, Membership } from '../models/index.js';
+import {
+  Member,
+  Attendance,
+  Payment,
+  FollowUp,
+  Membership,
+  Trainer,
+  TrainerAssignment,
+  TrainerAttendance,
+  TrainingSession,
+} from '../models/index.js';
 import { escapeRegex } from '../middleware/validate.js';
 import { retentionFacts } from './retention.js';
 import {
   addGymDays,
   dateKey,
+  endOfGymDay,
+  gymDateKey,
   endOfMonth,
   endOfPrevMonth,
   startOfGymDay,
@@ -58,7 +70,17 @@ export const TOOL_DEFS = [
     name: 'get_finance_summary',
     description: "This month's membership collections, POS sales, expenses and payment methods",
   },
+  {
+    name: 'get_trainers',
+    description: 'Trainers with status, specialization, assigned members, attendance today and session counts',
+  },
+  {
+    name: 'get_training_sessions',
+    description: "Today's and this week's training sessions by trainer and status",
+  },
 ];
+
+const KARACHI_TIME = { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Karachi' };
 
 /** The search text in a question like "find Ali" / "details of GS-0005" / "member named Sara Khan". */
 export function memberSearchTerm(question) {
@@ -181,11 +203,16 @@ export async function runTool(name, gymId, { question = '', canFinance = false }
         .select('fullName memberCode membershipStatus paymentStatus membershipExpiryDate currentPlan joiningDate')
         .limit(10)
         .lean();
-      const lastVisits = await Attendance.aggregate([
-        { $match: { gym: gymId, member: { $in: members.map((m) => m._id) } } },
-        { $group: { _id: '$member', last: { $max: '$checkInAt' } } },
+      const memberIds = members.map((m) => m._id);
+      const [lastVisits, trainerLinks] = await Promise.all([
+        Attendance.aggregate([
+          { $match: { gym: gymId, member: { $in: memberIds } } },
+          { $group: { _id: '$member', last: { $max: '$checkInAt' } } },
+        ]),
+        TrainerAssignment.find({ gym: gymId, member: { $in: memberIds }, active: true }).populate('trainer', 'name').lean(),
       ]);
       const lastById = new Map(lastVisits.map((v) => [v._id.toString(), v.last]));
+      const trainerById = new Map(trainerLinks.map((a) => [a.member.toString(), a.trainer?.name || null]));
       return {
         query: term,
         count: members.length,
@@ -196,6 +223,7 @@ export async function runTool(name, gymId, { question = '', canFinance = false }
           plan: m.currentPlan?.name || null,
           expiry: m.membershipExpiryDate,
           lastCheckIn: lastById.get(m._id.toString()) || null,
+          trainer: trainerById.get(m._id.toString()) || null,
           ...(canFinance ? { paymentStatus: m.paymentStatus } : {}),
         })),
       };
@@ -239,6 +267,74 @@ export async function runTool(name, gymId, { question = '', canFinance = false }
         outstandingPkr: summary.outstanding.total,
       };
     }
+    case 'get_trainers': {
+      const today = startOfGymDay();
+      const trainers = await Trainer.find({ gym: gymId, archivedAt: null })
+        .select('name status specialization experienceYears')
+        .sort({ name: 1 })
+        .limit(100)
+        .lean();
+      const ids = trainers.map((t) => t._id);
+      const [assignments, attendance, sessions] = await Promise.all([
+        TrainerAssignment.find({ gym: gymId, trainer: { $in: ids }, active: true }).populate('member', 'fullName memberCode').lean(),
+        TrainerAttendance.find({ gym: gymId, trainer: { $in: ids }, dateKey: gymDateKey(today) }).lean(),
+        TrainingSession.aggregate([
+          { $match: { gym: gymId, trainer: { $in: ids }, startAt: { $gte: today, $lte: endOfGymDay(today) } } },
+          { $group: { _id: { trainer: '$trainer', status: '$status' }, n: { $sum: 1 } } },
+        ]),
+      ]);
+      return {
+        totalTrainers: trainers.length,
+        activeTrainers: trainers.filter((t) => t.status === 'active').length,
+        membersWithTrainer: assignments.length,
+        trainers: trainers.map((t) => {
+          const id = t._id.toString();
+          const att = attendance.find((a) => a.trainer.toString() === id);
+          const todayCounts = {};
+          for (const s of sessions) if (s._id.trainer.toString() === id) todayCounts[s._id.status] = s.n;
+          const members = assignments.filter((a) => a.trainer.toString() === id).map((a) => `${a.member?.fullName} (${a.member?.memberCode})`);
+          return {
+            name: t.name,
+            status: t.status,
+            specialization: t.specialization || null,
+            experienceYears: t.experienceYears || 0,
+            assignedMemberCount: members.length,
+            assignedMembers: members.slice(0, 50),
+            todayAttendance: att
+              ? { checkIn: new Date(att.checkInAt).toLocaleTimeString('en-PK', KARACHI_TIME), checkOut: att.checkOutAt ? new Date(att.checkOutAt).toLocaleTimeString('en-PK', KARACHI_TIME) : null }
+              : 'not checked in',
+            todaySessions: todayCounts,
+          };
+        }),
+      };
+    }
+    case 'get_training_sessions': {
+      const today = startOfGymDay();
+      const weekEnd = endOfGymDay(addGymDays(today, 6));
+      const [todaySessions, weekRows] = await Promise.all([
+        TrainingSession.find({ gym: gymId, startAt: { $gte: today, $lte: endOfGymDay(today) } })
+          .populate('trainer', 'name')
+          .populate('member', 'fullName memberCode')
+          .sort({ startAt: 1 })
+          .limit(100)
+          .lean(),
+        TrainingSession.aggregate([
+          { $match: { gym: gymId, startAt: { $gte: today, $lte: weekEnd } } },
+          { $group: { _id: '$status', n: { $sum: 1 } } },
+        ]),
+      ]);
+      return {
+        today: gymDateKey(today),
+        todaySessions: todaySessions.map((s) => ({
+          time: new Date(s.startAt).toLocaleTimeString('en-PK', KARACHI_TIME),
+          durationMinutes: s.durationMinutes,
+          trainer: s.trainer?.name,
+          member: s.member ? `${s.member.fullName} (${s.member.memberCode})` : null,
+          status: s.status,
+        })),
+        next7DaysByStatus: Object.fromEntries(weekRows.map((r) => [r._id, r.n])),
+      };
+    }
     default:
       return { error: 'Unknown tool' };
   }
@@ -246,6 +342,10 @@ export async function runTool(name, gymId, { question = '', canFinance = false }
 
 export function pickTool(question) {
   const q = question.toLowerCase();
+  if (!/\bgs-?\d/.test(q)) {
+    if (/\b(training )?sessions?\b|\bschedule|\bbooked\b|\bbookings?\b|\bappointments?\b/.test(q)) return 'get_training_sessions';
+    if (/\btrainers?\b|\bcoach(es)?\b|\binstructors?\b|personal training/.test(q)) return 'get_trainers';
+  }
   if (/\bgs-?\d/.test(q) || /\b(find|search|look ?up|who is|named|called|details (of|for|about)|info(rmation)? (on|about))\b/.test(q)) {
     return 'search_members';
   }

@@ -8,6 +8,7 @@ import { Badge, Button, Card, Input, Modal, PageHeader } from '../components/ui.
 const PERMISSIONS = [
   { key: 'members', label: 'Members', defaultValue: true },
   { key: 'attendance', label: 'Attendance', defaultValue: true },
+  { key: 'trainers', label: 'Trainers', defaultValue: false },
   { key: 'payments', label: 'Payments', defaultValue: false },
   { key: 'plans', label: 'Plans', defaultValue: false },
   { key: 'renewals', label: 'Renewals', defaultValue: true },

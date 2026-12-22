@@ -93,6 +93,30 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {data.trainerStats && (
+        <Card className="mt-4 p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Trainers</h3>
+            <Link to="/app/trainers" className="text-sm text-accent hover:underline">Open trainers</Link>
+          </div>
+          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              ['Active trainers', `${data.trainerStats.activeTrainers} of ${data.trainerStats.totalTrainers}`],
+              ['Members with a trainer', data.trainerStats.membersWithTrainer],
+              ["Today's sessions", data.trainerStats.todaySessions.total - data.trainerStats.todaySessions.cancelled],
+              ['Completed today', data.trainerStats.todaySessions.completed],
+              ['Missed / cancelled today', `${data.trainerStats.todaySessions.missed} / ${data.trainerStats.todaySessions.cancelled}`],
+              ['Trainers checked in', data.trainerStats.checkedInToday],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt>
+                <dd className="mt-1 font-display text-xl text-slate-900 dark:text-white">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      )}
+
       <div className="mt-6 grid gap-4 xl:grid-cols-3">
         {data.canFinance && (
           <Card className="p-5 xl:col-span-2">

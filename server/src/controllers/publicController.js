@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { Gym, GymInquiry, MembershipPlan } from '../models/index.js';
+import { Gym, GymInquiry, MembershipPlan, Trainer } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { startOfGymDay } from '../utils/dates.js';
 import { createMemberFromInput } from './memberController.js';
@@ -70,17 +70,30 @@ export const listPublicGyms = asyncHandler(async (_req, res) => {
   );
 });
 
+// Only trainers the gym approved for its public page, and only public fields (no phone or email).
+function publicTrainers(gymId) {
+  return Trainer.find({ gym: gymId, archivedAt: null, status: 'active', showOnPublicPage: true })
+    .select('name photoUrl specialization qualifications experienceYears bio')
+    .sort({ name: 1 })
+    .limit(50)
+    .lean();
+}
+
 export const getPublicGym = asyncHandler(async (req, res) => {
   const gym = await findPublicGym(req.params.slug);
   if (!gym) throw new AppError('Gym storefront not found', 404);
 
-  const plans = await MembershipPlan.find({ gym: gym._id, isActive: true })
-    .select('name durationDays pricePkr description benefits')
-    .sort({ pricePkr: 1 });
+  const [plans, trainers] = await Promise.all([
+    MembershipPlan.find({ gym: gym._id, isActive: true })
+      .select('name durationDays pricePkr description benefits')
+      .sort({ pricePkr: 1 }),
+    publicTrainers(gym._id),
+  ]);
 
   res.json({
     gym: serializePublicGym(gym),
     plans,
+    trainers,
   });
 });
 
@@ -92,11 +105,20 @@ export const publicChat = asyncHandler(async (req, res) => {
   if (!message) throw new AppError('Please enter a question', 400);
   if (message.length > 500) throw new AppError('Question must be 500 characters or fewer', 400);
 
-  const plans = await MembershipPlan.find({ gym: gym._id, isActive: true })
-    .select('name durationDays pricePkr description benefits')
-    .sort({ pricePkr: 1 });
+  const [plans, trainers] = await Promise.all([
+    MembershipPlan.find({ gym: gym._id, isActive: true })
+      .select('name durationDays pricePkr description benefits')
+      .sort({ pricePkr: 1 }),
+    publicTrainers(gym._id),
+  ]);
 
   const publicFacts = {
+    trainers: trainers.map((t) => ({
+      name: t.name,
+      specialization: t.specialization || '',
+      qualifications: t.qualifications || '',
+      experienceYears: t.experienceYears || 0,
+    })),
     gym: serializePublicGym(gym),
     plans: plans.map((plan) => ({
       name: plan.name,

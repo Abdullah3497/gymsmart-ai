@@ -89,7 +89,7 @@ export default function GymStorefront() {
     );
   }
 
-  const { gym, plans } = data;
+  const { gym, plans, trainers = [] } = data;
   const whatsappUrl = gym.whatsappDigits
     ? `https://wa.me/${gym.whatsappDigits}?text=${encodeURIComponent(
         `Assalam-o-Alaikum ${gym.name}, I would like to know more about membership plans.`
@@ -116,6 +116,7 @@ export default function GymStorefront() {
 
           <nav className="hidden items-center gap-6 text-sm font-medium text-slate-700 md:flex">
             <a href="#plans" className="hover:text-accent-dark">Plans</a>
+            {trainers.length > 0 && <a href="#trainers" className="hover:text-accent-dark">Trainers</a>}
             <a href="#facilities" className="hover:text-accent-dark">Facilities</a>
             <a href="#contact" className="hover:text-accent-dark">Contact</a>
           </nav>
@@ -137,6 +138,9 @@ export default function GymStorefront() {
         </div>
         <nav aria-label="Page sections" className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 pb-3 text-sm md:hidden">
           <a href="#plans" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Plans</a>
+          {trainers.length > 0 && (
+            <a href="#trainers" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Trainers</a>
+          )}
           <a href="#facilities" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Facilities</a>
           <a href="#contact" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700">Contact</a>
           <Link to="/login" className="shrink-0 rounded-full border border-slate-300 bg-white/70 px-3 py-1.5 font-medium text-slate-700 sm:hidden">Staff Login</Link>
@@ -286,6 +290,37 @@ export default function GymStorefront() {
           )}
         </div>
       </section>
+
+      {trainers.length > 0 && (
+        <section id="trainers" className="scroll-mt-32 mx-auto max-w-6xl px-4 py-16">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-dark">Our Trainers</p>
+          <h2 className="mt-2 font-display text-3xl text-slate-900">Train With Our Coaches</h2>
+          <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {trainers.map((t) => (
+              <article key={t._id} className="rounded-2xl border border-slate-200 bg-white p-6">
+                <div className="flex items-center gap-4">
+                  {t.photoUrl ? (
+                    <img src={t.photoUrl} alt={t.name} className="h-16 w-16 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-teal-100 text-teal-900">
+                      <Dumbbell size={24} aria-hidden="true" />
+                    </span>
+                  )}
+                  <div>
+                    <h3 className="text-lg font-semibold text-slate-900">{t.name}</h3>
+                    {t.specialization && <p className="text-sm text-accent-dark">{t.specialization}</p>}
+                    {t.experienceYears > 0 && (
+                      <p className="text-xs text-slate-500">{t.experienceYears} year{t.experienceYears === 1 ? '' : 's'} experience</p>
+                    )}
+                  </div>
+                </div>
+                {t.qualifications && <p className="mt-4 text-sm text-slate-600">{t.qualifications}</p>}
+                {t.bio && <p className="mt-2 text-sm text-slate-500">{t.bio}</p>}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section id="facilities" className="scroll-mt-32 mx-auto max-w-6xl px-4 py-16">
         <div className="grid gap-10 lg:grid-cols-2">

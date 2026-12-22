@@ -16,6 +16,7 @@ const DEFAULT_STAFF_PERMS = {
   ai: false,
   staff: false,
   settings: false,
+  trainers: false,
 };
 
 const ALLOWED_PERMISSION_KEYS = Object.keys(DEFAULT_STAFF_PERMS);

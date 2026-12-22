@@ -13,6 +13,7 @@ const permissionsSchema = new mongoose.Schema(
     ai: { type: Boolean, default: false },
     staff: { type: Boolean, default: false },
     settings: { type: Boolean, default: false },
+    trainers: { type: Boolean, default: false },
   },
   { _id: false }
 );
@@ -47,6 +48,7 @@ export const OWNER_PERMISSIONS = {
   ai: true,
   staff: true,
   settings: true,
+  trainers: true,
 };
 
 export const User = mongoose.model('User', userSchema);

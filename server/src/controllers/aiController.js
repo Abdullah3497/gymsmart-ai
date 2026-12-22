@@ -19,6 +19,7 @@ import { retentionFacts } from '../services/retention.js';
 
 const FINANCE_TOOLS = new Set(['get_month_revenue', 'compare_month_revenue', 'get_pending_payments', 'get_finance_summary']);
 const MEMBER_TOOLS = new Set(['search_members']);
+const TRAINER_TOOLS = new Set(['get_trainers', 'get_training_sessions']);
 const MAX_CHAT_MESSAGE_LENGTH = 1000;
 
 export function canViewFinance(user) {
@@ -41,6 +42,9 @@ export const chat = asyncHandler(async (req, res) => {
   }
   if (MEMBER_TOOLS.has(tool) && req.user.role !== 'owner' && !req.user.permissions?.members) {
     throw new AppError('Member lookups require members permission', 403);
+  }
+  if (TRAINER_TOOLS.has(tool) && req.user.role !== 'owner' && !req.user.permissions?.trainers) {
+    throw new AppError('Trainer questions require trainers permission', 403);
   }
   if (!isGeminiConfigured()) throw new AppError(geminiUnavailableMessage(), 503);
 

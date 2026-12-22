@@ -19,6 +19,12 @@ This is a university Web Technologies project implemented as a commercial-style 
 - Payments with receipt numbers and a printable branded receipt; voids and refunds keep the record
 - Finance report (income, POS sales, refunds, expenses, profit), expenses, CSV exports, point of sale
 - Leads from the public page, follow-ups and conversion into members
+- Trainers: profiles (photo, contact, specialization, qualifications, experience, working hours, active/inactive,
+  archive and restore), search and filters; one trainer per member with reassignment history; personal-training
+  sessions with day and week views, rescheduling, and conflict checks for trainer, member and working hours; sessions
+  marked completed, missed or cancelled with who did it and notes; trainer check-in/check-out (kept separate from
+  member attendance) with monthly summaries; an activity report; dashboard figures; approved trainers on the public
+  page. Trainers are records, not logins, and staff need the `trainers` permission to manage them
 - Renewals: Gemini-drafted reminders that staff approve before sending, a daily expiry check, an outbox
 - Notifications, Insights (trends, retention lists, rule-based next steps, AI recommendations)
 - AI assistant answering from the gym's own data through named, permission-checked tools
@@ -130,8 +136,8 @@ docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 
 ## Test status
 
-Last full run: backend 99/99 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 22/22 (`npm test`), production
-build OK. Browser checks of the gym workspace and every member-portal tab also passed. All tests use temporary
+Last full run: backend 107/107 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 29/29 (`npm test`), production
+build OK. Browser checks of the gym workspace, every member-portal tab and the trainer pages also passed. All tests use temporary
 in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 
 ## Security notes
