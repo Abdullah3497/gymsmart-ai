@@ -550,3 +550,36 @@ test('a part payment shows the membership\'s current status: it leaves the Parti
   assert.equal(partialTab.length, 1);
   assert.equal(partialTab[0].currentStatus, 'partial');
 });
+
+test('Pending tab lists memberships with nothing paid yet, and they leave it once paid', async () => {
+  const token = await registerOwner();
+  const plan = await createPlan(token);
+  const unpaid = await addMember(token, { planId: plan._id, amountPaid: 0 });
+  const partly = await addMember(token, { planId: plan._id, amountPaid: 1000, method: 'cash' });
+
+  let pending = await request('/payments?status=pending', { token });
+  assert.equal(pending.response.status, 200);
+  const row = pending.data.items.find((i) => i.member._id === unpaid.data._id);
+  assert.ok(row, 'the unpaid member is listed');
+  assert.equal(row.kind, 'unpaid');
+  assert.equal(row.amountPaid, 0);
+  assert.equal(row.amountDue, plan.pricePkr);
+  assert.equal(row.membershipStatus, 'pending_payment');
+  assert.ok(!pending.data.items.some((i) => i.member._id === partly.data._id), 'part-paid members are under Partial');
+
+  // Search works on the Pending tab too.
+  const found = await request(`/payments?status=pending&q=${encodeURIComponent(unpaid.data.memberCode)}`, { token });
+  assert.deepEqual(found.data.items.map((i) => i.member._id), [unpaid.data._id]);
+
+  // Recording a payment against the listed membership moves it out of Pending.
+  const paid = await request('/payments', {
+    method: 'POST',
+    token,
+    body: { membershipId: row.membershipId, amountPaid: 1000, method: 'cash', idempotencyKey: randomUUID() },
+  });
+  assert.equal(paid.response.status, 201, JSON.stringify(paid.data));
+  pending = await request('/payments?status=pending', { token });
+  assert.ok(!pending.data.items.some((i) => i.member._id === unpaid.data._id));
+  const partial = await request('/payments?status=partial', { token });
+  assert.ok(partial.data.items.some((i) => i.member._id === unpaid.data._id));
+});

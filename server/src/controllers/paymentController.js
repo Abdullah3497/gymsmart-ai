@@ -5,6 +5,7 @@ import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { logActivity } from '../services/activity.js';
 import {
   buildMembershipBalances,
+  getOutstandingMembershipBalances,
   recordMembershipPayment,
   outstandingSummary,
   voidPayment,
@@ -12,7 +13,7 @@ import {
 import { notify } from '../services/notifications.js';
 import { endOfMonth, startOfMonth } from '../utils/dates.js';
 
-const CURRENT_STATUSES = ['paid', 'partial', 'pending'];
+const CURRENT_STATUSES = ['paid', 'partial'];
 
 // Current balance status (paid / partial / pending) of each given membership, from its non-voided
 // payments: the same rule the member pages use. A payment's stored `status` is a snapshot taken when
@@ -33,6 +34,32 @@ async function currentStatusByMembership(gymId, membershipFilter = {}) {
 export const listPayments = asyncHandler(async (req, res) => {
   const { status, q } = req.query;
   const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 12 });
+  if (status === 'pending') {
+    // Nothing has been paid yet, so there is no payment record: list the memberships awaiting their
+    // first payment instead (rows have kind 'unpaid' and the membershipId to record a payment against).
+    const search = q ? new RegExp(escapeRegex(q), 'i') : null;
+    const unpaid = (await getOutstandingMembershipBalances(req.gymId)).filter(
+      (b) =>
+        b.status === 'pending' &&
+        b.member &&
+        (!search || search.test(b.member.fullName || '') || search.test(b.member.memberCode || ''))
+    );
+    const items = unpaid.slice(skip, skip + limit).map((b) => ({
+      _id: b.membershipId,
+      kind: 'unpaid',
+      membershipId: b.membershipId,
+      membershipStatus: b.membershipStatus,
+      member: b.member,
+      plan: b.plan,
+      amountDue: b.amountDue,
+      amountPaid: 0,
+      remainingBalance: b.remainingBalance,
+      status: 'pending',
+      currentStatus: 'pending',
+      paidAt: null,
+    }));
+    return res.json({ items, total: unpaid.length, page, pages: Math.ceil(unpaid.length / limit) || 1 });
+  }
   const filter = { gym: req.gymId };
   if (status === 'voided') filter.voidedAt = { $ne: null };
   else if (CURRENT_STATUSES.includes(status)) {

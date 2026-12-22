@@ -56,6 +56,18 @@ export default function Payments() {
     idempotencyKey: createIdempotencyKey(),
   });
 
+  function openRecordPayment(membershipId = '') {
+    setForm({
+      membershipId,
+      amountPaid: '',
+      method: 'cash',
+      paidAt: gymToday(),
+      notes: '',
+      idempotencyKey: createIdempotencyKey(),
+    });
+    setOpen(true);
+  }
+
   async function load() {
     const [{ data }, { data: out }, { data: month }] = await Promise.all([
       api.get('/payments', { params: { status: tab === 'all' ? 'all' : tab, q, page } }),
@@ -78,19 +90,7 @@ export default function Payments() {
         title="Payments"
         subtitle="Installment ledger · manual PKR records"
         actions={
-          <Button
-            onClick={() => {
-              setForm({
-                membershipId: '',
-                amountPaid: '',
-                method: 'cash',
-                paidAt: gymToday(),
-                notes: '',
-                idempotencyKey: createIdempotencyKey(),
-              });
-              setOpen(true);
-            }}
-          >
+          <Button onClick={() => openRecordPayment()}>
             Record payment
           </Button>
         }
@@ -143,7 +143,16 @@ export default function Payments() {
       </div>
       {!loaded && <LoadingState rows={5} />}
       {loaded && list.items.length === 0 && (
-        <EmptyState title="No payments found" body={q ? 'Try a different search.' : 'Payments you record appear here with a receipt number.'} />
+        <EmptyState
+          title={tab === 'pending' ? 'No unpaid memberships' : 'No payments found'}
+          body={
+            q
+              ? 'Try a different search.'
+              : tab === 'pending'
+                ? 'Memberships waiting for their first payment appear here.'
+                : 'Payments you record appear here with a receipt number.'
+          }
+        />
       )}
       {loaded && list.items.length > 0 && (
       <Card className="overflow-x-auto">
@@ -162,7 +171,37 @@ export default function Payments() {
             </tr>
           </thead>
           <tbody>
-            {list.items.map((p) => (
+            {list.items.map((p) =>
+              p.kind === 'unpaid' ? (
+                // Pending tab: a membership awaiting its first payment (no payment record exists yet).
+                <tr key={p._id} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-400">No payment yet</td>
+                  <td className="px-4 py-3">
+                    {p.member?.fullName}
+                    <span className="block text-xs text-slate-500">{statusLabel(p.membershipStatus)}</span>
+                  </td>
+                  <td>{p.plan?.name || '—'}</td>
+                  <td>{pkr(p.amountDue)}</td>
+                  <td>{pkr(0)}</td>
+                  <td>—</td>
+                  <td>
+                    <StatusBadge status="pending" />
+                  </td>
+                  <td>—</td>
+                  <td className="whitespace-nowrap px-2 py-2">
+                    <div className="flex justify-end">
+                      <Button
+                        variant="secondary"
+                        className="px-3 py-1.5"
+                        onClick={() => openRecordPayment(String(p.membershipId))}
+                        aria-label={`Record payment for ${p.member?.fullName || 'member'}`}
+                      >
+                        <Wallet size={13} /> Record payment
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
               <tr key={p._id} className={`border-t border-slate-100 dark:border-slate-800 ${p.voidedAt ? 'text-slate-400' : ''}`}>
                 <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{p.receiptNo || '—'}</td>
                 <td className="px-4 py-3">
@@ -195,7 +234,8 @@ export default function Payments() {
                   </div>
                 </td>
               </tr>
-            ))}
+              )
+            )}
           </tbody>
         </table>
       </Card>
