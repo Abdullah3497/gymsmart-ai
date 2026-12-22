@@ -72,8 +72,19 @@ export default function GalleryManager({ publicUrl, publicEnabled }) {
   }, [load]);
 
   // Previews come through the owner's signed-in API, so they show even while the public page is off.
+  // A finished download is always shown while the manager is mounted: the photo list can be replaced
+  // while a download is in flight (e.g. a second load), and that must not drop the preview.
+  const mounted = useRef(true);
   useEffect(() => {
-    let cancelled = false;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      Object.values(previewRef.current).forEach((url) => url !== 'loading' && URL.revokeObjectURL(url));
+      previewRef.current = {};
+    };
+  }, []);
+
+  useEffect(() => {
     images.forEach((image) => {
       const key = image.url;
       if (previewRef.current[key]) return;
@@ -81,23 +92,16 @@ export default function GalleryManager({ publicUrl, publicEnabled }) {
       api
         .get(`/settings/gallery/${image._id}/image`, { responseType: 'blob' })
         .then(({ data }) => {
+          if (!mounted.current || previewRef.current[key] !== 'loading') return;
           const url = URL.createObjectURL(data);
           previewRef.current[key] = url;
-          if (!cancelled) setPreviews((cur) => ({ ...cur, [key]: url }));
+          setPreviews((cur) => ({ ...cur, [key]: url }));
         })
         .catch(() => {
           delete previewRef.current[key];
         });
     });
-    return () => {
-      cancelled = true;
-    };
   }, [images]);
-
-  useEffect(
-    () => () => Object.values(previewRef.current).forEach((url) => url !== 'loading' && URL.revokeObjectURL(url)),
-    []
-  );
 
   async function upload(files) {
     const list = Array.from(files || []).slice(0, Math.max(0, max - images.length));
