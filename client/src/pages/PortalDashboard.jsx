@@ -16,6 +16,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import portalApi from '../api/portalClient.js';
 import ReceiptModal from '../components/ReceiptModal.jsx';
+import PortalErrorBoundary from '../components/PortalErrorBoundary.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import {
   Badge,
@@ -42,6 +43,14 @@ const TABS = [
 ];
 
 export default function PortalDashboard() {
+  return (
+    <PortalErrorBoundary>
+      <PortalDashboardContent />
+    </PortalErrorBoundary>
+  );
+}
+
+function PortalDashboardContent() {
   const toast = useToast();
   const navigate = useNavigate();
   const [tab, setTab] = useState('overview');
