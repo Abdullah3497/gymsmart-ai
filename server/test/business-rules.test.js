@@ -514,3 +514,39 @@ test('plan validation returns clear 400 errors instead of raw server errors', as
   const plan = await createPlan(token);
   assert.equal((await request(`/plans/${plan._id}`, { method: 'PATCH', token, body: { pricePkr: -5 } })).response.status, 400);
 });
+
+test('a part payment shows the membership\'s current status: it leaves the Partial tab once the rest is paid', async () => {
+  const token = await registerOwner();
+  const plan = await createPlan(token);
+  const member = await addMember(token, { planId: plan._id, amountPaid: 1500, method: 'cash' });
+  const inTab = async (status) => (await request(`/payments?status=${status}`, { token })).data.items.filter((p) => p.member._id === member.data._id);
+
+  let partialTab = await inTab('partial');
+  assert.equal(partialTab.length, 1);
+  assert.equal(partialTab[0].currentStatus, 'partial');
+  assert.equal((await inTab('paid')).length, 0);
+
+  const rest = await request('/payments', {
+    method: 'POST',
+    token,
+    body: { memberId: member.data._id, amountPaid: plan.pricePkr - 1500, method: 'cash', idempotencyKey: randomUUID() },
+  });
+  assert.equal(rest.response.status, 201, JSON.stringify(rest.data));
+
+  assert.equal((await inTab('partial')).length, 0, 'no longer listed as partial');
+  const paidTab = await inTab('paid');
+  assert.equal(paidTab.length, 2);
+  assert.ok(paidTab.every((p) => p.currentStatus === 'paid'));
+  const all = await inTab('all');
+  assert.deepEqual(all.map((p) => p.currentStatus), ['paid', 'paid']);
+  // The record of what each payment was at the time is kept.
+  assert.deepEqual(all.map((p) => p.status).sort(), ['paid', 'partial']);
+
+  // Voiding the second payment puts the first back to partial automatically.
+  const second = all.find((p) => p.status === 'paid');
+  const voided = await request(`/payments/${second._id}/void`, { method: 'POST', token, body: { reason: 'Entered by mistake' } });
+  assert.equal(voided.response.status, 200, JSON.stringify(voided.data));
+  partialTab = await inTab('partial');
+  assert.equal(partialTab.length, 1);
+  assert.equal(partialTab[0].currentStatus, 'partial');
+});

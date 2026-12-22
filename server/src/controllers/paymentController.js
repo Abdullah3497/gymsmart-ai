@@ -1,9 +1,10 @@
-import { Gym, Member, Payment } from '../models/index.js';
+import { Gym, Member, Membership, Payment } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex, parsePagination } from '../middleware/validate.js';
 import { logActivity } from '../services/activity.js';
 import {
+  buildMembershipBalances,
   recordMembershipPayment,
   outstandingSummary,
   voidPayment,
@@ -11,12 +12,37 @@ import {
 import { notify } from '../services/notifications.js';
 import { endOfMonth, startOfMonth } from '../utils/dates.js';
 
+const CURRENT_STATUSES = ['paid', 'partial', 'pending'];
+
+// Current balance status (paid / partial / pending) of each given membership, from its non-voided
+// payments: the same rule the member pages use. A payment's stored `status` is a snapshot taken when
+// it was recorded, so an early part payment would otherwise read "partial" forever.
+async function currentStatusByMembership(gymId, membershipFilter = {}) {
+  const memberships = await Membership.find({ gym: gymId, ...membershipFilter }).select('pricePkr complimentary');
+  if (!memberships.length) return new Map();
+  const payments = await Payment.find({
+    gym: gymId,
+    voidedAt: null,
+    membership: { $in: memberships.map((m) => m._id) },
+  }).select('membership amountPaid voidedAt');
+  return new Map(
+    buildMembershipBalances(memberships, payments).map((b) => [b.membershipId.toString(), b.status])
+  );
+}
+
 export const listPayments = asyncHandler(async (req, res) => {
   const { status, q } = req.query;
   const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 12 });
   const filter = { gym: req.gymId };
   if (status === 'voided') filter.voidedAt = { $ne: null };
-  else if (status && status !== 'all') {
+  else if (CURRENT_STATUSES.includes(status)) {
+    // Filter by the membership's status today: once a member pays the rest, their earlier part
+    // payment leaves the "partial" tab automatically.
+    const current = await currentStatusByMembership(req.gymId);
+    const ids = [...current].filter(([, s]) => s === status).map(([id]) => id);
+    filter.voidedAt = null;
+    filter.$or = [{ membership: { $in: ids } }, { membership: null, status }];
+  } else if (status && status !== 'all') {
     filter.status = status;
     filter.voidedAt = null;
   }
@@ -42,7 +68,16 @@ export const listPayments = asyncHandler(async (req, res) => {
       .limit(limit),
     Payment.countDocuments(filter),
   ]);
-  res.json({ items, total, page, pages: Math.ceil(total / limit) || 1 });
+  const membershipIds = [...new Set(items.map((p) => p.membership?._id?.toString()).filter(Boolean))];
+  const current = membershipIds.length
+    ? await currentStatusByMembership(req.gymId, { _id: { $in: membershipIds } })
+    : new Map();
+  const rows = items.map((p) => ({
+    ...p.toObject(),
+    // What the membership's balance is now; `status` keeps what it was when this payment was taken.
+    currentStatus: current.get(p.membership?._id?.toString()) || p.status,
+  }));
+  res.json({ items: rows, total, page, pages: Math.ceil(total / limit) || 1 });
 });
 
 export const createPayment = asyncHandler(async (req, res) => {

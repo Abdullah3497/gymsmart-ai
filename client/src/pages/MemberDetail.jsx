@@ -357,7 +357,17 @@ export default function MemberDetail() {
                     {payment.receiptNo && <span className="block text-xs text-slate-500 no-underline">{payment.receiptNo}</span>}
                     {payment.notes ? <span className="block text-slate-500">{payment.notes}</span> : null}
                   </span>
-                  <StatusBadge status={payment.voidedAt ? (payment.voidType === 'refund' ? 'refunded' : 'voided') : payment.status} />
+                  <StatusBadge
+                    status={
+                      payment.voidedAt
+                        ? payment.voidType === 'refund'
+                          ? 'refunded'
+                          : 'voided'
+                        : // The membership's balance today, so a part payment shows Paid once the rest is paid.
+                          membershipBalances.find((b) => String(b.membershipId) === String(payment.membership))?.status ||
+                          payment.status
+                    }
+                  />
                 </li>
               ))}
             </ul>

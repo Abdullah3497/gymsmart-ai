@@ -22,7 +22,8 @@ import {
   gymToday,
 } from '../components/ui.jsx';
 
-const paymentState = (p) => (p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.status);
+// currentStatus: the membership's balance today, so a part payment shows Paid once the rest is paid.
+const paymentState = (p) => (p.voidedAt ? (p.voidType === 'refund' ? 'refunded' : 'voided') : p.currentStatus || p.status);
 
 
 const createIdempotencyKey = () =>
