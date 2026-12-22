@@ -6,6 +6,7 @@ import { createMemberFromInput } from './memberController.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
+import { publicGallery } from './galleryController.js';
 
 const PUBLIC_GYM_SELECT =
   'name slug tagline description phone whatsappNumber email address city openingHours logoUrl facilities services publicEnabled';
@@ -83,17 +84,19 @@ export const getPublicGym = asyncHandler(async (req, res) => {
   const gym = await findPublicGym(req.params.slug);
   if (!gym) throw new AppError('Gym storefront not found', 404);
 
-  const [plans, trainers] = await Promise.all([
+  const [plans, trainers, gallery] = await Promise.all([
     MembershipPlan.find({ gym: gym._id, isActive: true })
       .select('name durationDays pricePkr description benefits')
       .sort({ pricePkr: 1 }),
     publicTrainers(gym._id),
+    publicGallery(gym._id),
   ]);
 
   res.json({
     gym: serializePublicGym(gym),
     plans,
     trainers,
+    gallery,
   });
 });
 

@@ -12,11 +12,90 @@ import {
   RefreshCw,
   User,
   Wallet,
+  Dumbbell,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import portalApi from '../api/portalClient.js';
 import ReceiptModal from '../components/ReceiptModal.jsx';
 import PortalErrorBoundary from '../components/PortalErrorBoundary.jsx';
+
+const SESSION_TONES = { scheduled: 'teal', completed: 'green', missed: 'red', cancelled: 'slate' };
+const sessionWhen = (value) =>
+  new Date(value).toLocaleString('en-PK', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Karachi' });
+
+function TrainerAvatar({ trainer }) {
+  const [broken, setBroken] = useState(false);
+  if (trainer.photoUrl && !broken) {
+    return <img src={trainer.photoUrl} alt="" onError={() => setBroken(true)} className="h-16 w-16 shrink-0 rounded-2xl object-cover" />;
+  }
+  return (
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200">
+      <Dumbbell size={24} aria-hidden="true" />
+    </span>
+  );
+}
+
+/** The member's trainer and personal-training sessions (no staff notes). */
+function TrainingCard({ training }) {
+  if (!training) return null;
+  const { trainer, upcomingSessions = [], recentSessions = [] } = training;
+  if (!trainer && !upcomingSessions.length && !recentSessions.length) return null;
+  return (
+    <Card className="p-5">
+      <h2 className="font-semibold">Personal training</h2>
+      <div className="mt-4 grid gap-5 md:grid-cols-2">
+        <div>
+          {trainer ? (
+            <div className="flex items-start gap-4">
+              <TrainerAvatar trainer={trainer} />
+              <div className="min-w-0">
+                <p className="text-xs uppercase tracking-wide text-slate-500">Your trainer</p>
+                <p className="text-lg font-semibold text-slate-900 dark:text-white">{trainer.name}</p>
+                {trainer.specialization && <p className="text-sm font-medium text-accent-dark">{trainer.specialization}</p>}
+                {trainer.experienceYears > 0 && <p className="text-xs text-slate-500">{trainer.experienceYears} years experience</p>}
+                <p className="mt-1 text-xs text-slate-500">Since {formatDate(trainer.since)}</p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">You don't have an assigned trainer right now. Ask reception about personal training.</p>
+          )}
+          {trainer?.bio && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{trainer.bio}</p>}
+          <p className="mt-3 text-xs text-slate-500">To change your trainer or a session time, please contact reception.</p>
+        </div>
+        <div>
+          <h3 className="text-sm font-semibold">Upcoming sessions</h3>
+          {upcomingSessions.length ? (
+            <ul className="mt-2 space-y-2">
+              {upcomingSessions.map((s) => (
+                <li key={s._id} className="flex items-center justify-between gap-2 rounded-xl border border-teal-100 bg-teal-50/60 px-3 py-2 text-sm dark:border-teal-900 dark:bg-teal-950/30">
+                  <span>
+                    <span className="font-medium">{sessionWhen(s.startAt)}</span>
+                    <span className="block text-xs text-slate-500">{s.durationMinutes} min with {s.trainerName}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-slate-500">No upcoming sessions booked.</p>
+          )}
+          {recentSessions.length > 0 && (
+            <>
+              <h3 className="mt-4 text-sm font-semibold">Recent sessions</h3>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {recentSessions.map((s) => (
+                  <li key={s._id} className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600 dark:text-slate-300">{sessionWhen(s.startAt)} · {s.trainerName}</span>
+                    <Badge tone={SESSION_TONES[s.status] || 'slate'}>{statusLabel(s.status)}</Badge>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
 import { useToast } from '../context/ToastContext.jsx';
 import {
   Badge,
@@ -293,6 +372,8 @@ function PortalDashboardContent() {
                 )}
               </Card>
             )}
+
+            <TrainingCard training={data.training} />
 
             <div className="grid gap-4 md:grid-cols-2">
               <Card className="p-5">

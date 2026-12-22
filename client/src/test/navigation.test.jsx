@@ -115,7 +115,7 @@ describe('Public mobile navigation', () => {
     const { default: GymStorefront } = await import('../pages/GymStorefront.jsx');
     apiGet.mockResolvedValue({
       data: {
-        gym: { _id: 'g1', name: 'FitZone', slug: 'fitzone', facilities: [], services: [], whatsappDigits: '' },
+        gym: { _id: 'g1', name: 'FitZone', slug: 'fitzone', facilities: ['Free weights'], services: [], whatsappDigits: '' },
         plans: [],
       },
     });
@@ -131,6 +131,24 @@ describe('Public mobile navigation', () => {
       expect(within(mobileNav).getByRole('link', { name })).toBeInTheDocument();
     }
     expect(within(mobileNav).getByRole('link', { name: 'Staff Login' })).toHaveAttribute('href', '/login');
+  });
+
+  it('Gym storefront hides sections the gym has not filled in', async () => {
+    const { default: GymStorefront } = await import('../pages/GymStorefront.jsx');
+    apiGet.mockResolvedValue({
+      data: { gym: { _id: 'g1', name: 'FitZone', slug: 'fitzone', facilities: [], services: [], whatsappDigits: '' }, plans: [] },
+    });
+    render(
+      <MemoryRouter initialEntries={['/gym/fitzone']}>
+        <Routes>
+          <Route path="/gym/:slug" element={<GymStorefront />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const mobileNav = await screen.findByRole('navigation', { name: /page sections/i });
+    expect(within(mobileNav).queryByRole('link', { name: 'Facilities' })).not.toBeInTheDocument();
+    expect(within(mobileNav).queryByRole('link', { name: 'Gallery' })).not.toBeInTheDocument();
+    expect(within(mobileNav).getByRole('link', { name: 'Plans' })).toBeInTheDocument();
   });
 });
 

@@ -25,6 +25,7 @@ import * as portal from '../controllers/portalController.js';
 import * as pos from '../controllers/posController.js';
 import * as reports from '../controllers/reportController.js';
 import * as trainers from '../controllers/trainerController.js';
+import * as gallery from '../controllers/galleryController.js';
 
 const router = Router();
 
@@ -55,6 +56,7 @@ const publicChatLimiter = rateLimit({
 // Public Storefront Routes
 router.get('/public/gyms', pub.listPublicGyms);
 router.get('/public/gyms/:slug', pub.getPublicGym);
+router.get('/public/gallery/:id', gallery.serveGalleryImage);
 router.post('/public/gyms/:slug/inquiries', publicInquiryLimiter, pub.submitInquiry);
 router.post('/public/gyms/:slug/chat', publicChatLimiter, pub.publicChat);
 
@@ -234,6 +236,13 @@ router.patch('/staff/:id', requireAuth, requireWorkspaceUser, requireRole('owner
 router.get('/staff/activity', requireAuth, requireWorkspaceUser, requireRole('owner'), staff.listStaffActivity);
 
 router.patch('/settings/gym', requireAuth, requireWorkspaceUser, requireRole('owner'), settings.updateGym);
+const galleryAccess = [requireAuth, requireWorkspaceUser, requireRole('owner')];
+router.get('/settings/gallery', ...galleryAccess, gallery.listGallery);
+router.post('/settings/gallery', ...galleryAccess, gallery.addGalleryImage);
+router.post('/settings/gallery/reorder', ...galleryAccess, gallery.reorderGallery);
+router.get('/settings/gallery/:id/image', ...galleryAccess, gallery.ownerGalleryImage);
+router.patch('/settings/gallery/:id', ...galleryAccess, gallery.updateGalleryImage);
+router.delete('/settings/gallery/:id', ...galleryAccess, gallery.deleteGalleryImage);
 router.get('/settings/integrations/chatwoot', requireAuth, requireWorkspaceUser, requireRole('owner'), settings.getChatwootIntegration);
 router.patch('/settings/integrations/chatwoot', requireAuth, requireWorkspaceUser, requireRole('owner'), settings.updateChatwootIntegration);
 router.patch('/settings/profile', requireAuth, requireWorkspaceUser, settings.updateProfile);

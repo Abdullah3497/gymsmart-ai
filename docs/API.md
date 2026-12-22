@@ -82,6 +82,7 @@ Renewal dashboard expiry candidates and new draft generation exclude archived me
 | GET | `/public/gyms` | List published gym storefronts |
 | GET | `/public/gyms/:slug` | Public gym details, facilities, services, active plans and approved trainers (name, photo, specialization, qualifications, experience, bio; never phone or email) |
 | POST | `/public/gyms/:slug/inquiries` | Submit a visitor inquiry (rate-limited) |
+| GET | `/public/gallery/:id` | Gallery photo bytes (only while the gym's public page is enabled); `gallery[].url` in the gym response points here |
 
 Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /inquiries/:id`.
 
@@ -90,7 +91,7 @@ Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /i
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/portal/login` | Member sign-in (`gymSlug`, `identifier`, `password`) |
-| GET | `/portal/me` | Profile, current membership, expiry alert, balances, attendance, payments, renewal requests |
+| GET | `/portal/me` | Profile, current membership, expiry alert, balances, attendance, payments, renewal requests, and `training` (trainer public profile, upcoming and recent sessions; no staff notes) |
 | PATCH | `/portal/profile` | Update permitted personal fields (`phone`, `email`, `emergencyContact`, `photoUrl`) |
 | POST | `/portal/password` | Change portal password |
 | GET | `/portal/plans` | Active plans for member's gym |
@@ -214,6 +215,17 @@ return 404). Dates are `YYYY-MM-DD` and times `HH:MM`, both in Pakistan time.
 
 Archiving a member ends their trainer assignment and cancels their future sessions; deleting a member removes their
 training records. The AI assistant answers trainer and session questions only for users with the trainers permission.
+
+## Gallery (owner)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/settings/gallery` | Photos in display order, with `max` (12) |
+| POST | `/settings/gallery` | `{ image: "data:image/jpeg;base64,…", caption }`; JPEG, PNG or WebP checked from the bytes, at most 1 MB |
+| GET | `/settings/gallery/:id/image` | The owner's copy for previews, also while the public page is off |
+| PATCH | `/settings/gallery/:id` | `{ caption }` (120 characters) |
+| POST | `/settings/gallery/reorder` | `{ ids }` listing every photo in the new order; the first is the page's header photo |
+| DELETE | `/settings/gallery/:id` | Remove a photo |
 
 ## Staff (owner)
 

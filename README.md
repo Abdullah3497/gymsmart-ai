@@ -34,9 +34,12 @@ This is a university Web Technologies project implemented as a commercial-style 
 **Member portal** (`/portal/login`)
 - Membership status with a banner that explains frozen, unpaid and not-yet-started memberships; check-in QR code
 - Attendance and payment history, printable receipts, freeze periods
+- Their trainer and personal-training sessions (upcoming and recent; staff notes stay private)
 - Renewal requests (approved by the gym), profile and password; members never see staff-only notes
 
-**Public pages:** product landing page, gyms list, each gym's page with plans, an enquiry form and a rate-limited chatbot.
+**Public pages:** product landing page, gyms list, each gym's page with a photo header, photo gallery (up to 12 photos the
+owner uploads in Settings, resized in the browser and stored in MongoDB), plans, approved trainers, an enquiry form and
+a rate-limited chatbot.
 
 **Optional integrations**
 - WhatsApp through [WAHA](./docs/WAHA.md), with renewal reminders dispatched by an
@@ -136,7 +139,7 @@ docs/COMPLETION_REPORT.md  Audit, fixes and verification record
 
 ## Test status
 
-Last full run: backend 107/107 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 29/29 (`npm test`), production
+Last full run: backend 110/110 (`npm test`), end-to-end 27/27 (`npm run e2e`), client 32/32 (`npm test`), production
 build OK. Browser checks of the gym workspace, every member-portal tab and the trainer pages also passed. All tests use temporary
 in-memory databases and mocked providers; see [docs/COMPLETION_REPORT.md](./docs/COMPLETION_REPORT.md).
 

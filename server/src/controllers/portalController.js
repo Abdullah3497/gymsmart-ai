@@ -18,6 +18,7 @@ import { activeFreeze, syncExpiredMemberships } from '../services/membershipServ
 import { notify } from '../services/notifications.js';
 import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { startOfGymDay } from '../utils/dates.js';
+import { memberTrainingForPortal } from '../services/trainers.js';
 
 // Staff-only fields (reasons, who authorised or recorded something, internal notes) never go to members.
 const PORTAL_MEMBERSHIP_FIELDS =
@@ -189,7 +190,7 @@ export const portalLogin = asyncHandler(async (req, res) => {
 
 export const portalMe = asyncHandler(async (req, res) => {
   await syncExpiredMemberships(req.gymId);
-  const [member, gym, memberships, payments, attendance, renewalRequests, plans] = await Promise.all([
+  const [member, gym, memberships, payments, attendance, renewalRequests, plans, training] = await Promise.all([
     Member.findOne({ _id: req.member._id, gym: req.gymId })
       .populate('currentPlan', 'name durationDays pricePkr description benefits')
       .populate({ path: 'currentMembership', select: PORTAL_MEMBERSHIP_FIELDS }),
@@ -211,6 +212,7 @@ export const portalMe = asyncHandler(async (req, res) => {
     MembershipPlan.find({ gym: req.gymId, isActive: true })
       .select('name durationDays pricePkr description benefits')
       .sort({ pricePkr: 1 }),
+    memberTrainingForPortal(req.gymId, req.member._id),
   ]);
 
   if (!member || member.membershipStatus === 'archived') {
@@ -235,6 +237,7 @@ export const portalMe = asyncHandler(async (req, res) => {
     attendance,
     renewalRequests,
     plans,
+    training,
   });
 });
 

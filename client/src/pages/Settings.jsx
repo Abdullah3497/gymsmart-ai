@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { Button, Card, Input, PageHeader, Select, Textarea } from '../components/ui.jsx';
+import GalleryManager from '../components/GalleryManager.jsx';
 
 export default function Settings() {
   const { user, gym, setGym, setUser } = useAuth();
@@ -159,6 +160,10 @@ export default function Settings() {
             </div>
           </form>
         </Card>
+      )}
+
+      {user.role === 'owner' && gym && (
+        <GalleryManager publicUrl={`/gym/${gym.slug}`} publicEnabled={gym.publicEnabled !== false} />
       )}
 
       <Card className="p-6">

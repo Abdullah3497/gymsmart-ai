@@ -376,3 +376,42 @@ export async function trainerActivityReport(gymId, { from, to, end }) {
 }
 
 export { addGymDays };
+
+/**
+ * What a member sees about their training in the portal: their trainer (public profile fields only)
+ * and their sessions. Staff notes and cancellation reasons are internal and are not included.
+ */
+export async function memberTrainingForPortal(gymId, memberId, now = new Date()) {
+  const sessionFields = 'startAt endAt durationMinutes status trainer';
+  const [assignment, upcomingSessions, recentSessions] = await Promise.all([
+    TrainerAssignment.findOne({ gym: gymId, member: memberId, active: true })
+      .select('trainer startedAt')
+      .populate('trainer', 'name photoUrl specialization qualifications experienceYears bio')
+      .lean(),
+    TrainingSession.find({ gym: gymId, member: memberId, status: 'scheduled', endAt: { $gte: now } })
+      .select(sessionFields)
+      .populate('trainer', 'name')
+      .sort({ startAt: 1 })
+      .limit(10)
+      .lean(),
+    TrainingSession.find({ gym: gymId, member: memberId, $or: [{ status: { $ne: 'scheduled' } }, { endAt: { $lt: now } }] })
+      .select(sessionFields)
+      .populate('trainer', 'name')
+      .sort({ startAt: -1 })
+      .limit(10)
+      .lean(),
+  ]);
+  const shape = (s) => ({
+    _id: s._id,
+    startAt: s.startAt,
+    endAt: s.endAt,
+    durationMinutes: s.durationMinutes,
+    status: s.status,
+    trainerName: s.trainer?.name || '',
+  });
+  return {
+    trainer: assignment?.trainer ? { ...assignment.trainer, since: assignment.startedAt } : null,
+    upcomingSessions: upcomingSessions.map(shape),
+    recentSessions: recentSessions.map(shape),
+  };
+}
