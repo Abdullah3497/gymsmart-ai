@@ -28,6 +28,23 @@ export const checkIn = asyncHandler(async (req, res) => {
     throw new AppError('Member not found', 404);
   }
 
+  // Scanning the same QR again the same day checks the member out.
+  const today = await Attendance.findOne({ gym: req.gymId, member: member._id, dateKey: dateKey() });
+  if (today && qrCode && !memberId) {
+    if (today.checkOutAt) throw new AppError(`${member.fullName} has already checked in and out today`, 409);
+    const minutes = (Date.now() - today.checkInAt.getTime()) / 60000;
+    if (minutes < 1) throw new AppError(`${member.fullName} just checked in. Scan again when leaving to check out.`, 409);
+    const out = await Attendance.findOneAndUpdate(
+      { _id: today._id, checkOutAt: null },
+      { $set: { checkOutAt: new Date() } },
+      { returnDocument: 'after' }
+    );
+    if (!out) throw new AppError(`${member.fullName} has already checked out today`, 409);
+    await logActivity(req.gymId, req.user._id, 'Check-out', 'Attendance', out._id, { member: member.fullName });
+    const populated = await out.populate('member', 'fullName memberCode');
+    return res.json({ ...populated.toObject(), action: 'check_out', minutesInside: Math.round(minutes) });
+  }
+
   // Only members with an active (and not frozen) membership may check in. An owner, or staff if
   // the gym allows it, can override with a recorded reason.
   const eligibility = await checkInEligibility(req.gymId, member);
@@ -80,7 +97,7 @@ export const checkIn = asyncHandler(async (req, res) => {
     { member: member.fullName, ...(overrideRecord ? { reason: overrideRecord.overrideReason, status: overrideRecord.overrideStatus } : {}) }
   );
   const populated = await record.populate('member', 'fullName memberCode');
-  res.status(201).json({ ...populated.toObject(), warnings: eligibility.warnings || [] });
+  res.status(201).json({ ...populated.toObject(), action: 'check_in', warnings: eligibility.warnings || [] });
 });
 
 export const checkOut = asyncHandler(async (req, res) => {

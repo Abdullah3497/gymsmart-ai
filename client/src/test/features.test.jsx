@@ -13,6 +13,23 @@ let authState;
 vi.mock('../context/AuthContext.jsx', () => ({ useAuth: () => authState }));
 const toast = { success: vi.fn(), error: vi.fn(), push: vi.fn() };
 vi.mock('../context/ToastContext.jsx', () => ({ useToast: () => toast }));
+// A fake camera: starting the scanner "reads" the QR code in scannedCode.
+let scannedCode = 'GYMSMART:GS-0001';
+vi.mock('html5-qrcode', () => ({
+  Html5Qrcode: class {
+    constructor() {
+      this.isScanning = false;
+    }
+    async start(_camera, _config, onScan) {
+      this.isScanning = true;
+      setTimeout(() => onScan(scannedCode), 0);
+    }
+    async stop() {
+      this.isScanning = false;
+    }
+    clear() {}
+  },
+}));
 
 const owner = () => ({
   user: { name: 'Owner', role: 'owner', permissions: {} },
@@ -82,15 +99,14 @@ describe('attendance override', () => {
       })
       .mockResolvedValueOnce({ data: { member: { fullName: 'Ali Raza' }, warnings: [] } });
     render(<MemoryRouter><Attendance /></MemoryRouter>);
-    const select = await screen.findByLabelText('Member');
-    await screen.findByRole('option', { name: /Ali Raza \(Expired\)/ });
-    fireEvent.change(select, { target: { value: 'm1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check in' }));
+    expect(screen.queryByLabelText('Member')).not.toBeInTheDocument(); // no manual check-in
+    fireEvent.click(screen.getByRole('button', { name: 'Scan member QR' }));
     const dialog = await screen.findByRole('dialog', { name: 'Membership not active' });
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: 'Paying tomorrow, owner approved' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check in anyway' }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
-    expect(apiPost.mock.calls[1]).toEqual(['/attendance/check-in', { memberId: 'm1', override: true, overrideReason: 'Paying tomorrow, owner approved' }]);
+    expect(apiPost.mock.calls[0]).toEqual(['/attendance/check-in', { qrCode: 'GYMSMART:GS-0001' }]);
+    expect(apiPost.mock.calls[1]).toEqual(['/attendance/check-in', { qrCode: 'GYMSMART:GS-0001', override: true, overrideReason: 'Paying tomorrow, owner approved' }]);
   });
 
   it('tells staff to ask the owner when they cannot override', async () => {
@@ -103,12 +119,18 @@ describe('attendance override', () => {
     );
     apiPost.mockRejectedValueOnce({ response: { status: 403, data: { code: 'membership_inactive', canOverride: false, message: 'Membership is awaiting payment.' } } });
     render(<MemoryRouter><Attendance /></MemoryRouter>);
-    const select = await screen.findByLabelText('Member');
-    await screen.findByRole('option', { name: /Awaiting payment/ });
-    fireEvent.change(select, { target: { value: 'm1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Scan member QR' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/awaiting payment.*Ask the owner/i)));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('a second scan of the same QR checks the member out', async () => {
+    const { default: Attendance } = await import('../pages/Attendance.jsx');
+    apiGet.mockImplementation(() => Promise.resolve({ data: { items: [], total: 0, pages: 1, page: 1, week: [] } }));
+    apiPost.mockResolvedValueOnce({ data: { action: 'check_out', minutesInside: 75, member: { fullName: 'Ali Raza' } } });
+    render(<MemoryRouter><Attendance /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Scan member QR' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Checked out Ali Raza after 75 min'));
   });
 });
 

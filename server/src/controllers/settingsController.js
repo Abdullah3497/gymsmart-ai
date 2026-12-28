@@ -140,7 +140,30 @@ export const updateGym = asyncHandler(async (req, res) => {
     inquiryAlertEmail,
     allowPartialActivation,
     staffCanOverrideCheckIn,
+    automations,
   } = req.body;
+  if (automations !== undefined) {
+    if (!automations || typeof automations !== 'object' || Array.isArray(automations)) {
+      throw new AppError('Automation settings are invalid', 400);
+    }
+    const next = { ...(gym.automations?.toObject?.() || gym.automations || {}) };
+    for (const key of ['missYou', 'dailyReport']) {
+      if (automations[key] === undefined) continue;
+      if (typeof automations[key] !== 'boolean') throw new AppError(`${key} must be true or false`, 400);
+      next[key] = automations[key];
+    }
+    if (automations.missYouAfterDays !== undefined) {
+      const days = Number(automations.missYouAfterDays);
+      if (!Number.isInteger(days) || days < 2 || days > 30) throw new AppError('Days absent must be between 2 and 30', 400);
+      next.missYouAfterDays = days;
+    }
+    if (automations.dailyReportHour !== undefined) {
+      const hour = Number(automations.dailyReportHour);
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new AppError('Report hour must be between 0 and 23', 400);
+      next.dailyReportHour = hour;
+    }
+    gym.automations = next;
+  }
   for (const [key, value] of Object.entries({ allowPartialActivation, staffCanOverrideCheckIn })) {
     if (value === undefined) continue;
     if (typeof value !== 'boolean') throw new AppError(`${key} must be true or false`, 400);

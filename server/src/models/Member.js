@@ -11,6 +11,8 @@ const memberSchema = new mongoose.Schema(
     photoUrl: { type: String, default: '' },
     currentPlan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan', default: null },
     currentMembership: { type: mongoose.Schema.Types.ObjectId, ref: 'Membership', default: null },
+    // Last automatic "we miss you" message (absence streak), so one streak gets one message.
+    lastMissYouAt: { type: Date, default: null },
     // New members get a Chatwoot contact + conversation assigned to the AI agent (done by the gym
     // computer). Members registered before this existed are never added ('' = not queued).
     chatwootOnboarding: {

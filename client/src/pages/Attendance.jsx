@@ -10,7 +10,6 @@ import {
   Input,
   PageHeader,
   ReasonDialog,
-  Select,
   statusLabel,
   gymToday,
 } from '../components/ui.jsx';
@@ -19,8 +18,6 @@ const PAGE_SIZE = 20;
 
 export default function Attendance() {
   const toast = useToast();
-  const [members, setMembers] = useState([]);
-  const [memberId, setMemberId] = useState('');
   const [date, setDate] = useState(gymToday());
   const [q, setQ] = useState('');
   const [list, setList] = useState({ items: [], total: 0, pages: 1, page: 1 });
@@ -47,6 +44,12 @@ export default function Attendance() {
     try {
       const { data } = await api.post('/attendance/check-in', { ...body, ...extra });
       const name = data.member?.fullName || 'member';
+      if (data.action === 'check_out') {
+        toast.success(`Checked out ${name}${data.minutesInside ? ` after ${data.minutesInside} min` : ''}`);
+        setBlocked(null);
+        await refreshAfterCheckIn();
+        return true;
+      }
       toast.success(extra.override ? `Checked in ${name} (override recorded)` : `Checked in ${name}`);
       (data.warnings || []).forEach((w) => toast.push(w, 'info'));
       setBlocked(null);
@@ -73,7 +76,6 @@ export default function Attendance() {
   }
 
   useEffect(() => {
-    api.get('/members', { params: { limit: 200, status: 'all' } }).then((r) => setMembers(r.data.items));
     api.get('/attendance/stats').then((r) => setStats(r.data));
   }, []);
 
@@ -142,12 +144,15 @@ export default function Attendance() {
 
   return (
     <div>
-      <PageHeader title="Attendance" subtitle="One check-in per member per day" />
+      <PageHeader title="Attendance" subtitle="Members scan their QR code to check in, and scan the same code again to check out." />
       <Card className="mb-4 p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold">QR check-in</h2>
-            <p className="text-sm text-slate-500">Scan a member’s attendance QR with this device’s camera.</p>
+            <h2 className="font-semibold">QR check-in and check-out</h2>
+            <p className="text-sm text-slate-500">
+              Scan a member’s QR code with this device’s camera: the first scan of the day checks them in, the next scan
+              checks them out. Members find their QR code in their member portal.
+            </p>
           </div>
           <Button
             type="button"
@@ -162,26 +167,6 @@ export default function Attendance() {
         </div>
         {scannerOpen && <div id="attendance-qr-reader" className="mb-4 w-full max-w-md" />}
         {scannerError && <p className="mb-4 text-sm text-red-600">{scannerError}</p>}
-        <form
-          className="flex flex-col gap-3 md:flex-row md:items-end"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await checkIn({ memberId });
-          }}
-        >
-          <div className="flex-1">
-            <Select id="m" label="Member" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
-              <option value="">Select member</option>
-              {members.map((m) => (
-                <option key={m._id} value={m._id}>
-                  {m.memberCode} — {m.fullName}
-                  {m.membershipStatus !== 'active' ? ` (${statusLabel(m.membershipStatus)})` : ''}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <Button>Check in</Button>
-        </form>
       </Card>
 
       {stats && (
@@ -255,17 +240,7 @@ export default function Attendance() {
                 <td>{new Date(a.checkInAt).toLocaleTimeString('en-PK', { timeZone: 'Asia/Karachi' })}</td>
                 <td>{a.checkOutAt ? new Date(a.checkOutAt).toLocaleTimeString('en-PK', { timeZone: 'Asia/Karachi' }) : '—'}</td>
                 <td>
-                  {!a.checkOutAt && (
-                    <Button
-                      variant="secondary"
-                      onClick={async () => {
-                        await api.post(`/attendance/${a._id}/check-out`);
-                        loadList();
-                      }}
-                    >
-                      Check out
-                    </Button>
-                  )}
+                  {!a.checkOutAt && <span className="text-xs text-slate-500">Inside · scan to check out</span>}
                 </td>
               </tr>
             ))}
@@ -295,7 +270,7 @@ export default function Attendance() {
       </div>
       {list.items.length === 0 && (
         <div className="mt-4">
-          <EmptyState title="No check-ins for this day" body="Check members in above, or scan their QR code." />
+          <EmptyState title="No check-ins for this day" body="Scan a member's QR code above to check them in." />
         </div>
       )}
       <ReasonDialog

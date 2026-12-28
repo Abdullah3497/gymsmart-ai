@@ -204,6 +204,19 @@ async function postWahaText({ config, chatId, text, fetchImpl }) {
  * with a code such as waha_http_401, waha_timeout_unknown or waha_network_error_unknown; callers
  * must not retry automatically, because a timeout may still have delivered the message.
  */
+/** The gym's own connected WhatsApp number (digits), e.g. to send the owner's daily report. */
+export async function wahaOwnNumber({ gymId, fetchImpl = fetch }) {
+  const config = getWahaConfig(wahaSessionForGym(gymId));
+  const url = new URL(`/api/sessions/${encodeURIComponent(config.session)}`, config.url);
+  const response = await fetchImpl(url, {
+    headers: { 'X-Api-Key': config.apiKey, Accept: 'application/json' },
+    signal: AbortSignal.timeout(config.timeout),
+  });
+  if (!response.ok) return '';
+  const body = await response.json().catch(() => ({}));
+  return String(body?.me?.id || '').replace(/@c\.us$/, '').replace(/\D/g, '');
+}
+
 export async function sendWahaText({ gymId, phone, text, fetchImpl = fetch }) {
   const chatId = normalizePakistaniWhatsAppNumber(phone);
   if (!chatId) throw new AppError('Member does not have a valid WhatsApp phone number', 400);

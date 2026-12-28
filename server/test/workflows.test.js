@@ -463,3 +463,91 @@ test('the AI is told public trainers and shop products, never phone numbers, cos
     for (const secret of ['Hidden Trainer', '0300-999', '3100', '3,100', '17', 'Old Item']) assert.ok(!prompt.includes(secret), secret);
   }
 });
+
+test('scanning the same QR again checks the member out; manual check-in still blocked twice', async () => {
+  const { token, plan } = await setup();
+  const created = await request('/members', { method: 'POST', token, body: { fullName: 'Qr Member', phone: '0300-5550011', planId: String(plan._id), amountPaid: 3000, method: 'cash', notifyMember: false } });
+  const qrCode = `GYMSMART:${created.data.memberCode}`;
+  const first = await request('/attendance/check-in', { method: 'POST', token, body: { qrCode } });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.action, 'check_in');
+
+  const tooSoon = await request('/attendance/check-in', { method: 'POST', token, body: { qrCode } });
+  assert.equal(tooSoon.status, 409, 'a double scan right after check-in does not check out');
+  assert.match(tooSoon.data.message, /just checked in/);
+
+  const { Attendance } = await import('../src/models/index.js');
+  await Attendance.updateOne({ _id: first.data._id }, { $set: { checkInAt: new Date(Date.now() - 75 * 60000) } });
+  const out = await request('/attendance/check-in', { method: 'POST', token, body: { qrCode } });
+  assert.equal(out.status, 200);
+  assert.equal(out.data.action, 'check_out');
+  assert.equal(out.data.minutesInside, 75);
+  assert.ok((await Attendance.findById(first.data._id)).checkOutAt);
+
+  const again = await request('/attendance/check-in', { method: 'POST', token, body: { qrCode } });
+  assert.equal(again.status, 409);
+  assert.match(again.data.message, /already checked in and out today/);
+  assert.equal(await Attendance.countDocuments({ member: created.data._id }), 1);
+});
+
+test('"we miss you" goes once per absence streak, only to new members, after the set number of days', async () => {
+  const { token, plan, gymId } = await setup();
+  const { Attendance, Member } = await import('../src/models/index.js');
+  const { runMissYou } = await import('../src/services/automations.js');
+  const add = (fullName, phone) =>
+    request('/members', { method: 'POST', token, body: { fullName, phone, email: `${phone.replace(/\D/g, '')}@m.test`, planId: String(plan._id), amountPaid: 3000, method: 'cash', notifyMember: false } });
+  const absent = (await add('Absent Member', '0300-5550021')).data;
+  const regular = (await add('Regular Member', '0300-5550022')).data;
+  const old = (await add('Old Member', '0300-5550023')).data;
+  await Member.updateOne({ _id: old._id }, { $set: { 'chatwootOnboarding.status': '' } }); // registered before automations
+
+  const day = 24 * 60 * 60 * 1000;
+  assert.equal(await runMissYou({ now: new Date(Date.now() + 4 * day) }), 0, 'not yet: 3 days missed');
+  // The regular member visited 2 days ago (relative to the check below).
+  await Attendance.create({ gym: gymId, member: regular._id, checkInAt: new Date(Date.now() + 4 * day), dateKey: 'x-regular' });
+
+  const later = new Date(Date.now() + 6 * day + 60_000);
+  assert.equal(await runMissYou({ now: later }), 1);
+  const sentTo = await CustomerMessage.find({ kind: 'miss_you' });
+  assert.deepEqual([...new Set(sentTo.map((m) => String(m.member)))], [String(absent._id)]);
+  assert.deepEqual(sentTo.map((m) => m.channel).sort(), ['email', 'whatsapp']);
+  assert.match(sentTo[0].text, /We haven't seen you at .* for 5 days\. We miss you!/);
+
+  assert.equal(await runMissYou({ now: new Date(later.getTime() + 2 * day) }), 0, 'one message per streak');
+  // After a new visit, a new streak can trigger again (at least a week later).
+  await Attendance.create({ gym: gymId, member: absent._id, checkInAt: new Date(later.getTime() + 3 * day), dateKey: 'x-back' });
+  // Both the returning member's new streak and the regular member (now away 11 days) qualify.
+  assert.equal(await runMissYou({ now: new Date(later.getTime() + 10 * day) }), 2);
+
+  const off = await request('/settings/gym', { method: 'PATCH', token, body: { automations: { missYou: false, missYouAfterDays: 4 } } });
+  assert.equal(off.status, 200);
+  assert.equal(off.data.automations.missYou, false);
+  assert.equal(off.data.automations.missYouAfterDays, 4);
+  assert.equal((await request('/settings/gym', { method: 'PATCH', token, body: { automations: { missYouAfterDays: 1 } } })).status, 400);
+  assert.equal(await runMissYou({ now: new Date(later.getTime() + 40 * day) }), 0, 'switched off');
+});
+
+test('the owner gets one daily report by email and WhatsApp at the report hour', async () => {
+  const { token, plan, gymId } = await setup();
+  const { startOfGymDay } = await import('../src/utils/dates.js');
+  const { runDailyReports } = await import('../src/services/automations.js');
+  await Gym.updateOne({ _id: gymId }, { $set: { inquiryAlertWhatsapp: '0333-1112222' } });
+  await request('/members', { method: 'POST', token, body: { fullName: 'Report Member', phone: '0300-5550031', planId: String(plan._id), amountPaid: 2000, method: 'cash', notifyMember: false } });
+  const dayStart = startOfGymDay(new Date());
+
+  assert.equal(await runDailyReports({ now: new Date(dayStart.getTime() + 10 * 3600_000) }), 0, 'before 9 PM');
+  assert.equal(await runDailyReports({ now: new Date(dayStart.getTime() + 23 * 3600_000) }), 1);
+  assert.equal(await runDailyReports({ now: new Date(dayStart.getTime() + 23.5 * 3600_000) }), 0, 'once a day');
+
+  const owner = await mongoose.connection.db.collection('users').findOne({ gym: new mongoose.Types.ObjectId(String(gymId)), role: 'owner' });
+  const mail = mails.find((m) => m.to === owner.email);
+  assert.ok(mail, 'emailed to the owner');
+  assert.match(mail.subject, /daily report/);
+  for (const line of ['New members: 1 (Report Member)', 'Money collected: PKR 2,000 from 1 payment', 'Outstanding balances: PKR 1,000 across 1 membership', 'Check-ins: 0']) {
+    assert.ok(mail.text.includes(line), line);
+  }
+  const wa = await CustomerMessage.findOne({ kind: 'owner_daily_report', channel: 'whatsapp' });
+  assert.equal(wa.recipient, '923331112222');
+  const { Notification } = await import('../src/models/index.js');
+  assert.equal(await Notification.countDocuments({ gym: gymId, title: /^Daily report/ }), 1);
+});

@@ -47,6 +47,15 @@ const gymSchema = new mongoose.Schema(
     // Optional number that gets a WhatsApp message (sent from the gym's WAHA session) for each new
     // public-page inquiry. Empty = off. Owner-only setting.
     inquiryAlertWhatsapp: { type: String, trim: true, default: '', maxlength: 40 },
+    // Automatic messages run by the gym computer. "We miss you" goes only to members added since
+    // automations existed (older records have placeholder phone numbers).
+    automations: {
+      missYou: { type: Boolean, default: true },
+      missYouAfterDays: { type: Number, default: 5, min: 2, max: 30 },
+      dailyReport: { type: Boolean, default: true },
+      dailyReportHour: { type: Number, default: 21, min: 0, max: 23 }, // Pakistan time
+    },
+    lastDailyReportKey: { type: String, default: '' },
     // Optional address that gets an email per new inquiry (needs SMTP_* settings). Empty = off.
     inquiryAlertEmail: { type: String, trim: true, lowercase: true, default: '', maxlength: 160 },
     // Membership activation policy: full payment always activates; nothing paid never does

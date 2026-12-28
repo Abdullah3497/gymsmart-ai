@@ -9,6 +9,8 @@ export const CUSTOMER_MESSAGE_KINDS = [
   'renewal_request_approved',
   'renewal_request_rejected',
   'inquiry_customer_reply', // the visitor's email reply, read from the gym's mailbox (incoming)
+  'miss_you', // member has not checked in for several days in a row
+  'owner_daily_report', // end-of-day summary to the gym owner
 ];
 
 /**

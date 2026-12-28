@@ -30,6 +30,20 @@ export default function Settings() {
   const [profile, setProfile] = useState({ name: user.name, email: user.email });
   const [pw, setPw] = useState({ currentPassword: '', newPassword: '' });
   const [prefs, setPrefs] = useState(gym?.notificationPrefs || {});
+  const [auto, setAuto] = useState({ missYou: true, missYouAfterDays: 5, dailyReport: true, dailyReportHour: 21, ...(gym?.automations || {}) });
+  async function saveAutomations(next) {
+    const previous = auto;
+    setAuto(next);
+    try {
+      const { data } = await api.patch('/settings/gym', { automations: next });
+      setGym(data);
+      setAuto({ ...next, ...(data.automations || {}) });
+      toast.success('Automation saved');
+    } catch (error) {
+      setAuto(previous);
+      toast.error(error.response?.data?.message || 'Could not save the automation');
+    }
+  }
   const [alertNumber, setAlertNumber] = useState(gym?.inquiryAlertWhatsapp || '');
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertEmail, setAlertEmail] = useState(gym?.inquiryAlertEmail || '');
@@ -504,6 +518,85 @@ export default function Settings() {
               </Button>
             </div>
           </form>
+        </Card>
+      )}
+
+      {user.role === 'owner' && (
+        <Card className="p-6">
+          <h2 className="font-semibold">Automations</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Run by the gym computer (keep GymSmart and WhatsApp running there). Members are welcomed, sent receipts and
+            renewal confirmations, and inquiries are answered automatically as well.
+          </p>
+          <div className="mt-4 space-y-5 text-sm">
+            <div className="flex items-start gap-3">
+              <input
+                id="auto-miss-you"
+                type="checkbox"
+                className="mt-1"
+                checked={Boolean(auto.missYou)}
+                onChange={(e) => saveAutomations({ ...auto, missYou: e.target.checked })}
+              />
+              <div>
+                <label htmlFor="auto-miss-you" className="font-medium">
+                  “We miss you” message
+                </label>
+                <p className="text-slate-500">
+                  A member who has not checked in for this many days in a row gets a friendly WhatsApp and email at once
+                  (one per absence). Only members added from now on, not older records.
+                </p>
+                <div className="mt-2 w-40">
+                  <Input
+                    id="auto-miss-you-days"
+                    label="Days absent"
+                    type="number"
+                    min={2}
+                    max={30}
+                    value={auto.missYouAfterDays}
+                    onChange={(e) => setAuto({ ...auto, missYouAfterDays: e.target.value })}
+                    onBlur={() => {
+                      const days = Number(auto.missYouAfterDays);
+                      if (days !== gym?.automations?.missYouAfterDays) saveAutomations({ ...auto, missYouAfterDays: days });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <input
+                id="auto-daily-report"
+                type="checkbox"
+                className="mt-1"
+                checked={Boolean(auto.dailyReport)}
+                onChange={(e) => saveAutomations({ ...auto, dailyReport: e.target.checked })}
+              />
+              <div>
+                <label htmlFor="auto-daily-report" className="font-medium">
+                  Daily report to the owner
+                </label>
+                <p className="text-slate-500">
+                  Every evening: check-ins, new members, renewals, money collected, shop sales, inquiries, outstanding
+                  balances, expiring memberships, absent members and low stock. Sent by email to the alert email above (or
+                  your login email) and by WhatsApp to the alert number above (or the gym’s connected WhatsApp).
+                </p>
+                <div className="mt-2 w-40">
+                  <Input
+                    id="auto-report-hour"
+                    label="Send at (hour, 0–23)"
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={auto.dailyReportHour}
+                    onChange={(e) => setAuto({ ...auto, dailyReportHour: e.target.value })}
+                    onBlur={() => {
+                      const hour = Number(auto.dailyReportHour);
+                      if (hour !== gym?.automations?.dailyReportHour) saveAutomations({ ...auto, dailyReportHour: hour });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </Card>
       )}
 
