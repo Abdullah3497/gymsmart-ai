@@ -123,6 +123,11 @@ export default function Inquiries() {
                       {inq.autoResponse?.status === 'sent' && (
                         <Badge tone="teal">Auto-answered{inq.autoResponse.author === 'ai' ? ' by AI' : ''}</Badge>
                       )}
+                      {inq.lastCustomerReplyAt &&
+                        !['converted', 'closed'].includes(inq.status) &&
+                        (!inq.lastContactedAt || new Date(inq.lastCustomerReplyAt) > new Date(inq.lastContactedAt)) && (
+                          <Badge tone="amber">Customer replied</Badge>
+                        )}
                       {inq.followUpDate && !['converted', 'closed'].includes(inq.status) && (
                         <Badge tone={overdue ? 'red' : 'slate'}>Follow up {formatDate(inq.followUpDate)}</Badge>
                       )}

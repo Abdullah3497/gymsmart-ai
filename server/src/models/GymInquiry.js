@@ -15,6 +15,8 @@ const gymInquirySchema = new mongoose.Schema(
       at: { type: Date, default: null },
     },
     lastContactedAt: { type: Date, default: null },
+    // When the visitor last replied to one of our emails (read from the gym's mailbox).
+    lastCustomerReplyAt: { type: Date, default: null },
     message: { type: String, required: true, trim: true, maxlength: 1000 },
     status: {
       type: String,

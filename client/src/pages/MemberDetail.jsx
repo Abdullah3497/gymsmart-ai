@@ -91,7 +91,7 @@ export default function MemberDetail() {
       .catch(() => setEligibility(null));
     api
       .get(`/members/${id}/messages`)
-      .then((r) => setNotices(r.data))
+      .then((r) => setNotices(Array.isArray(r.data) ? r.data : []))
       .catch(() => setNotices([]));
     try {
       const { data: messageList } = await api.get(`/integrations/chatwoot/members/${id}/messages`, {

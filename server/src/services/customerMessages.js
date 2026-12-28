@@ -324,7 +324,7 @@ export async function listCustomerMessages({ gymId, memberId, inquiryId, limit =
   if (memberId) filter.member = memberId;
   if (inquiryId) filter.inquiry = inquiryId;
   return CustomerMessage.find(filter)
-    .select('kind channel recipient subject text author status lastError sentAt createdAt createdBy')
+    .select('kind channel direction recipient subject text author status lastError sentAt createdAt createdBy')
     .populate('createdBy', 'name')
     .sort({ createdAt: 1 })
     .limit(limit)

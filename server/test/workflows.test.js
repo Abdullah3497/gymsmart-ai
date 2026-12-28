@@ -353,3 +353,70 @@ test('a new member is added to Chatwoot with their welcome message, once', async
     await once(chatwoot, 'close');
   }
 });
+
+test("an inquiry visitor's email reply shows in the inquiry; only their mail is read, nothing marked read", async () => {
+  const { token, gym } = await setup();
+  const sent = await request(`/public/gyms/${gym.slug}/inquiries`, {
+    method: 'POST',
+    body: { name: 'Shahab Test', email: 'shahab@visitor.test', message: 'Fees?' },
+  });
+  const inquiryId = sent.data.inquiry._id;
+  const answer = await until(() => CustomerMessage.findOne({ inquiry: inquiryId, channel: 'email', status: 'sent' }), 'auto answer');
+
+  const later = new Date(answer.sentAt.getTime() + 60_000);
+  const raw = (from, id, body) =>
+    Buffer.from(`From: ${from}\r\nTo: gym@gym.test\r\nSubject: Re: We received your inquiry\r\nMessage-ID: <${id}>\r\nContent-Type: text/plain\r\n\r\n${body}`);
+  const mailbox = [
+    { uid: 1, from: 'shahab@visitor.test', date: new Date(answer.sentAt.getTime() - 3_600_000), source: raw('shahab@visitor.test', 'old@x', 'Older mail') },
+    { uid: 2, from: 'shahab@visitor.test', date: later, source: raw('Shahab <shahab@visitor.test>', 'reply@x', 'Yes, I want to become a member now.\n\nOn Mon, 29 Dec 2026, Gym wrote:\n> Hi Shahab') },
+    { uid: 3, from: 'notshahab@visitor.test', date: later, source: raw('notshahab@visitor.test', 'other@x', 'Someone else') },
+  ];
+  const searches = [];
+  const fetched = [];
+  const { checkEmailReplies, setImapClientFactory } = await import('../src/services/emailReplies.js');
+  setImapClientFactory(() => ({
+    connect: async () => {},
+    logout: async () => {},
+    getMailboxLock: async () => ({ release() {} }),
+    // Substring match, like IMAP FROM search.
+    search: async (query) => {
+      searches.push(query.from);
+      return mailbox.filter((m) => m.from.includes(query.from)).map((m) => m.uid);
+    },
+    fetch: async function* (uids, query) {
+      assert.equal(query.source, true);
+      assert.equal(query.markSeen, undefined, 'never marks mail as read');
+      for (const m of mailbox.filter((x) => uids.includes(x.uid))) {
+        fetched.push(m.uid);
+        yield { uid: m.uid, internalDate: m.date, envelope: { from: [{ address: m.from }] }, source: m.source };
+      }
+    },
+  }));
+  const env = { SMTP_HOST: 'smtp.gmail.com', SMTP_USER: 'gym@gym.test', SMTP_PASS: 'app-password' };
+  try {
+    assert.deepEqual(await checkEmailReplies({ env }), { saved: 1, checked: 1 });
+    assert.deepEqual(searches, ['shahab@visitor.test'], 'only open inquiries we emailed are searched');
+
+    const thread = await request(`/inquiries/${inquiryId}/messages`, { token });
+    const reply = thread.data.messages.find((m) => m.direction === 'incoming');
+    assert.equal(reply.text, 'Yes, I want to become a member now.', 'quoted text removed');
+    assert.equal(reply.kind, 'inquiry_customer_reply');
+    const inquiry = await GymInquiry.findById(inquiryId);
+    assert.ok(inquiry.lastCustomerReplyAt);
+    const { Notification } = await import('../src/models/index.js');
+    assert.equal(await Notification.countDocuments({ title: 'Shahab Test replied to your email' }), 1);
+
+    // Checking again saves nothing new; converted inquiries are still checked, closed ones are not.
+    assert.deepEqual(await checkEmailReplies({ env }), { saved: 0, checked: 1 });
+    await GymInquiry.updateOne({ _id: inquiryId }, { $set: { status: 'converted' } });
+    assert.deepEqual(await checkEmailReplies({ env }), { saved: 0, checked: 1 });
+    await GymInquiry.updateOne({ _id: inquiryId }, { $set: { status: 'closed' } });
+    assert.deepEqual(await checkEmailReplies({ env }), { saved: 0, checked: 0 });
+    assert.deepEqual(await checkEmailReplies({ env: { ...env, EMAIL_REPLIES: 'false' } }), { saved: 0, checked: 0 });
+    // An inquiry made with the gym's own address is never read (that mail is GymSmart's own alerts).
+    await GymInquiry.updateOne({ _id: inquiryId }, { $set: { status: 'new' } });
+    assert.deepEqual(await checkEmailReplies({ env: { ...env, SMTP_USER: 'shahab@visitor.test' } }), { saved: 0, checked: 0 });
+  } finally {
+    setImapClientFactory(null);
+  }
+});

@@ -8,6 +8,7 @@ export const CUSTOMER_MESSAGE_KINDS = [
   'renewal_confirmation',
   'renewal_request_approved',
   'renewal_request_rejected',
+  'inquiry_customer_reply', // the visitor's email reply, read from the gym's mailbox (incoming)
 ];
 
 /**
@@ -23,16 +24,18 @@ const customerMessageSchema = new mongoose.Schema(
     inquiry: { type: mongoose.Schema.Types.ObjectId, ref: 'GymInquiry', default: null, index: true },
     kind: { type: String, enum: CUSTOMER_MESSAGE_KINDS, required: true },
     channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    // 'incoming' = a reply the customer sent us (recipient then holds the sender's address).
+    direction: { type: String, enum: ['outgoing', 'incoming'], default: 'outgoing' },
     recipient: { type: String, required: true, maxlength: 160 },
     subject: { type: String, default: '', maxlength: 200 },
     text: { type: String, required: true, maxlength: 4000 },
     html: { type: String, default: '' },
     // Who wrote the text: the AI, a fixed template, or a staff member.
-    author: { type: String, enum: ['ai', 'template', 'staff'], default: 'template' },
+    author: { type: String, enum: ['ai', 'template', 'staff', 'customer'], default: 'template' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     status: {
       type: String,
-      enum: ['queued', 'sending', 'sent', 'failed', 'skipped'],
+      enum: ['queued', 'sending', 'sent', 'failed', 'skipped', 'received'],
       default: 'queued',
       index: true,
     },

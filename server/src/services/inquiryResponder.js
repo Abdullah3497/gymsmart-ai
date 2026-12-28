@@ -182,7 +182,7 @@ export async function inquiryThread({ gymId, inquiryId }) {
   const inquiry = await GymInquiry.findOne({ _id: inquiryId, gym: gymId }).lean();
   if (!inquiry) throw new AppError('Inquiry not found', 404);
   const messages = await CustomerMessage.find({ gym: gymId, inquiry: inquiry._id })
-    .select('kind channel recipient text author status lastError sentAt createdAt createdBy')
+    .select('kind channel direction recipient text author status lastError sentAt createdAt createdBy')
     .populate('createdBy', 'name')
     .sort({ createdAt: 1 })
     .lean();

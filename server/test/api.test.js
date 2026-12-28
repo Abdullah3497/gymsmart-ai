@@ -3226,14 +3226,14 @@ test('worker plan: local default runs every worker; hosted mode runs only the da
   const { backgroundWorkersEnabled, dnsServersFromEnv, productionConfigProblems } = await import('../src/config/env.js');
   const run = (env) => {
     const called = [];
-    const starters = Object.fromEntries(['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery', 'customerMessages'].map((n) => [n, () => called.push(n)]));
+    const starters = Object.fromEntries(['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery', 'customerMessages', 'emailReplies'].map((n) => [n, () => called.push(n)]));
     const names = startBackgroundWorkers({ env, starters });
     assert.deepEqual(names, called);
     return called;
   };
   // Unset (every existing local .env) behaves exactly as before.
-  assert.deepEqual(run({}), ['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery', 'customerMessages']);
-  for (const on of ['true', 'TRUE', '1', 'on', 'yes', ' true ']) assert.equal(run({ BACKGROUND_WORKERS: on }).length, 5, on);
+  assert.deepEqual(run({}), ['dailyJobs', 'n8nDelivery', 'chatwootSync', 'renewalRecovery', 'customerMessages', 'emailReplies']);
+  for (const on of ['true', 'TRUE', '1', 'on', 'yes', ' true ']) assert.equal(run({ BACKGROUND_WORKERS: on }).length, 6, on);
   for (const off of ['false', 'False', '0', 'off', 'no']) assert.deepEqual(run({ BACKGROUND_WORKERS: off }), ['dailyJobs'], off);
   // A typo never turns messaging on by accident, and production refuses to start on it.
   assert.deepEqual(run({ BACKGROUND_WORKERS: 'flase' }), ['dailyJobs']);
