@@ -1,4 +1,5 @@
 import { generateJson } from './gemini.js';
+import { extraFactsText } from './gymFacts.js';
 
 export const AUTO_REPLY_LIMITS = {
   maxReplyChars: 700,
@@ -26,7 +27,7 @@ function clean(value, max = 300) {
  * Build the prompt. Only the gym's public details, its active plans, this member's own membership
  * and this member's recent conversation are included: never other members or gym finances.
  */
-export function buildAutoReplyPrompt({ gym, plans, member, history, messages }) {
+export function buildAutoReplyPrompt({ gym, plans, member, history, messages, trainers = [], products = [] }) {
   const planLines = plans.length
     ? plans.map((p) => `- ${clean(p.name, 80)}: PKR ${p.pricePkr} for ${p.durationDays} days`).join('\n')
     : '- (no plans listed)';
@@ -45,6 +46,7 @@ Gym details (public):
 - Address: ${clean([gym.address, gym.city].filter(Boolean).join(', ')) || 'not provided'}
 - Phone/WhatsApp: ${clean(gym.whatsappNumber || gym.phone) || 'not provided'}
 - Payment methods: ${(gym.paymentMethods || []).join(', ') || 'not provided'}
+${extraFactsText({ gym, trainers, products })}
 Membership plans:
 ${planLines}
 
@@ -70,7 +72,8 @@ Rules:
   freeze, cancel, get a refund or a discount; makes a complaint or reports an injury; asks something the facts
   above do not answer; or asks to talk to a person.
 - Do not claim that you processed a payment, renewal or any change.
-- Only help with this gym (memberships, plans, timings, location, classes, training at the gym). If the message is
+- For products, give the name, price and whether it is in stock; to buy, they can get it at the gym's counter.
+- Only help with this gym (memberships, plans, timings, location, classes, trainers, products sold at the gym). If the message is
   unrelated to the gym, politely say you can only help with gym questions (handoff false).
 
 Return JSON: {"reply": "<message to send>", "handoff": true|false, "reason": "<short reason when handoff>"}`;

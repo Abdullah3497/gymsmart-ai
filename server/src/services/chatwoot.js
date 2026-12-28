@@ -15,6 +15,7 @@ import {
 import { AppError } from '../utils/AppError.js';
 import { decryptIntegrationSecret } from '../utils/integrationSecrets.js';
 import { isGeminiConfigured } from './gemini.js';
+import { loadGymExtras } from './gymFacts.js';
 import { sendWahaText } from './waha.js';
 import { AUTO_REPLY_LIMITS, draftAutoReply } from './whatsappAutoReply.js';
 
@@ -1296,7 +1297,7 @@ async function markAutoReply(messageIds, gymId, status, reason) {
 export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fetch, now = new Date() }) {
   const ids = messages.map((message) => message._id);
   const gym = await Gym.findById(gymId).select(
-    'name phone whatsappNumber address city openingHours paymentMethods whatsappAutoReply'
+    'name phone whatsappNumber address city openingHours facilities services paymentMethods whatsappAutoReply'
   );
   if (!gym?.whatsappAutoReply || !isGeminiConfigured()) return 'disabled';
   const config = await getApiConfig(gymId);
@@ -1369,13 +1370,14 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   if (!claimed.length) return 'duplicate';
   const claimedIds = claimed.map((message) => message._id);
 
-  const [history, plans] = await Promise.all([
+  const [history, plans, extras] = await Promise.all([
     ChatwootMessage.find({ gym: gymId, member: member._id, private: false, _id: { $nin: claimedIds } })
       .sort({ sentAt: -1 })
       .limit(AUTO_REPLY_LIMITS.historyMessages)
       .select('direction content')
       .lean(),
     MembershipPlan.find({ gym: gymId, isActive: true }).select('name pricePkr durationDays').limit(20).lean(),
+    loadGymExtras(gymId),
   ]);
 
   let draft;
@@ -1384,6 +1386,8 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
       gym,
       plans,
       member,
+      trainers: extras.trainers,
+      products: extras.products,
       history: history.reverse(),
       messages: claimed.map((message) => message.content),
     });

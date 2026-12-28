@@ -436,3 +436,30 @@ test("an inquiry visitor's email reply shows in the inquiry; only their mail is 
     setImapClientFactory(null);
   }
 });
+
+test('the AI is told public trainers and shop products, never phone numbers, costs or stock counts', async () => {
+  const { gymId } = await setup();
+  const { Product, Trainer } = await import('../src/models/index.js');
+  const { loadGymExtras } = await import('../src/services/gymFacts.js');
+  const { buildAutoReplyPrompt } = await import('../src/services/whatsappAutoReply.js');
+  const { buildInquiryAnswerPrompt } = await import('../src/services/inquiryResponder.js');
+  const base = { gym: gymId, phone: '0300-9990001', joiningDate: new Date(), status: 'active' };
+  await Trainer.create({ ...base, name: 'Usman Tariq', specialization: 'Strength', experienceYears: 7, showOnPublicPage: true, availability: [{ day: 1, start: '06:00', end: '12:00' }] });
+  await Trainer.create({ ...base, name: 'Hidden Trainer', phone: '0300-9990002', showOnPublicPage: false });
+  await Product.create({ gym: gymId, name: 'Whey Protein', category: 'supplements', pricePkr: 5000, costPkr: 3100, stockQty: 17 });
+  await Product.create({ gym: gymId, name: 'Creatine', category: 'supplements', pricePkr: 3000, stockQty: 0 });
+  await Product.create({ gym: gymId, name: 'Old Item', pricePkr: 10, stockQty: 3, isActive: false });
+  const extras = await loadGymExtras(gymId);
+  const gym = { name: 'Flow Gym', facilities: ['Parking'], services: [{ title: 'Personal training' }] };
+  const prompts = [
+    buildAutoReplyPrompt({ gym, plans: [], member: { fullName: 'Shahab Hassan' }, history: [], messages: ['What supplements are available?'], ...extras }),
+    buildInquiryAnswerPrompt({ gym, plans: [], inquiry: { name: 'Shahab', message: 'Trainers?' }, ...extras }),
+  ];
+  for (const prompt of prompts) {
+    assert.ok(prompt.includes('- Usman Tariq (Strength, 7 years experience); available Mon 06:00-12:00'));
+    assert.ok(prompt.includes('- Whey Protein (supplements): PKR 5,000, in stock'));
+    assert.ok(prompt.includes('- Creatine (supplements): PKR 3,000, out of stock'));
+    assert.ok(prompt.includes('Facilities: Parking') && prompt.includes('Personal training'));
+    for (const secret of ['Hidden Trainer', '0300-999', '3100', '3,100', '17', 'Old Item']) assert.ok(!prompt.includes(secret), secret);
+  }
+});

@@ -2,6 +2,7 @@ import { CustomerMessage, Gym, GymInquiry, MembershipPlan } from '../models/inde
 import { AppError } from '../utils/AppError.js';
 import { formatPkr, notifyCustomer } from './customerMessages.js';
 import { generateJson, isGeminiConfigured } from './gemini.js';
+import { extraFactsText, loadGymExtras } from './gymFacts.js';
 import { normalizePakistaniWhatsAppNumber } from './waha.js';
 
 /**
@@ -29,7 +30,7 @@ function contactLines(gym) {
   return lines;
 }
 
-export function buildInquiryAnswerPrompt({ gym, plans, inquiry, planName }) {
+export function buildInquiryAnswerPrompt({ gym, plans, inquiry, planName, trainers = [], products = [] }) {
   const planLines = plans.length
     ? plans.map((p) => `- ${clean(p.name, 80)}: PKR ${p.pricePkr} for ${p.durationDays} days${p.description ? ` (${clean(p.description, 160)})` : ''}`).join('\n')
     : '- (no plans listed)';
@@ -40,9 +41,8 @@ Verified gym facts (use only these):
 - Opening hours: ${clean(gym.openingHours) || 'not provided'}
 - Address: ${clean([gym.address, gym.city].filter(Boolean).join(', ')) || 'not provided'}
 - Phone/WhatsApp: ${clean(gym.whatsappNumber || gym.phone) || 'not provided'}
-- Facilities: ${(gym.facilities || []).map((f) => clean(f, 60)).join(', ') || 'not provided'}
-- Services: ${(gym.services || []).map((s) => clean(s.title, 60)).join(', ') || 'not provided'}
 - Payment methods: ${(gym.paymentMethods || []).join(', ') || 'not provided'}
+${extraFactsText({ gym, trainers, products })}
 Membership plans:
 ${planLines}
 
@@ -84,10 +84,10 @@ function withFooter(body, gym, inquiry) {
 }
 
 /** Draft the automatic answer: AI when available, otherwise a template. Never throws. */
-export async function draftInquiryAnswer({ gym, inquiry, plans, planName, generate = generateJson }) {
+export async function draftInquiryAnswer({ gym, inquiry, plans, planName, trainers, products, generate = generateJson }) {
   if (isGeminiConfigured()) {
     try {
-      const result = await generate(buildInquiryAnswerPrompt({ gym, plans, inquiry, planName }));
+      const result = await generate(buildInquiryAnswerPrompt({ gym, plans, inquiry, planName, trainers, products }));
       const reply = typeof result?.reply === 'string' ? result.reply.trim().slice(0, 1500) : '';
       if (reply) return { text: reply, author: 'ai' };
     } catch {
@@ -113,14 +113,15 @@ export async function autoRespondToInquiry({ gymId, inquiry, generate }) {
       await GymInquiry.updateOne({ _id: claimed._id }, { $set: { 'autoResponse.status': 'skipped' } });
       return { email: 'off', whatsapp: 'off' };
     }
-    const [gym, plans] = await Promise.all([
+    const [gym, plans, extras] = await Promise.all([
       Gym.findById(gymId).select(GYM_FIELDS).lean(),
       MembershipPlan.find({ gym: gymId, isActive: true }).select('name pricePkr durationDays description').sort({ pricePkr: 1 }).limit(20).lean(),
+      loadGymExtras(gymId),
     ]);
     const planName = claimed.interestedPlan
       ? plans.find((p) => String(p._id) === String(claimed.interestedPlan))?.name || ''
       : '';
-    const draft = await draftInquiryAnswer({ gym, inquiry: claimed, plans, planName, generate });
+    const draft = await draftInquiryAnswer({ gym, inquiry: claimed, plans, planName, trainers: extras.trainers, products: extras.products, generate });
     const text = withFooter(draft.text, gym, claimed);
     const result = await notifyCustomer({
       gymId,
