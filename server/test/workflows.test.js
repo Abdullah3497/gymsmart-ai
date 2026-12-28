@@ -12,18 +12,16 @@ process.env.GEMINI_API_KEY = '';
 process.env.CHATWOOT_CREDENTIAL_ENCRYPTION_KEY = randomUUID().replace(/-/g, '').repeat(2);
 
 const { app } = await import('../src/index.js');
-const { ChatwootInboundSyncJob, ChatwootMessage, CustomerMessage, Gym, GymInquiry, Member, MembershipPlan } = await import(
+const { ChatwootMessage, CustomerMessage, Gym, GymInquiry, MembershipPlan } = await import(
   '../src/models/index.js'
 );
 const { processCustomerMessages } = await import('../src/services/customerMessages.js');
 const { draftInquiryAnswer } = await import('../src/services/inquiryResponder.js');
-const { findChatSubject } = await import('../src/services/chatwoot.js');
-const { buildAutoReplyPrompt } = await import('../src/services/whatsappAutoReply.js');
 const { setMailTransportFactory } = await import('../src/services/mailer.js');
 
 /**
  * Customer-facing workflows: inquiry auto-answers and replies, welcome messages, receipts,
- * renewal notices, and WhatsApp messages from non-members (leads). Uses an in-memory database,
+ * renewal notices, and new members added to Chatwoot. Uses an in-memory database,
  * a fake WAHA server and a fake mail transport: nothing real is ever sent.
  */
 
@@ -135,7 +133,6 @@ test('an inquiry gets an automatic answer by email and WhatsApp, once', async ()
   assert.equal(sent.status, 201);
   const inquiry = await until(() => GymInquiry.findOne({ _id: sent.data.inquiry._id, 'autoResponse.status': 'sent' }), 'auto answer');
   assert.equal(inquiry.autoResponse.author, 'template', 'Gemini is off in tests, so the template answers');
-  assert.equal(inquiry.whatsappChatId, '923215550001@c.us');
 
   const visitorMail = mails.find((m) => m.to === 'hina@visitor.test');
   assert.ok(visitorMail, 'visitor emailed');
@@ -291,77 +288,68 @@ test('queued WhatsApp: hosted copy only queues; failures retry only when WAHA wa
   assert.equal(wahaRequests.length, before);
 });
 
-test('WhatsApp from a non-member becomes a lead that reaches Chatwoot, and moves to the member on conversion', async () => {
-  const { token, gymId, plan } = await setup();
-  const headers = { 'X-WAHA-Webhook-Secret': process.env.WAHA_WEBHOOK_SECRET };
-  const inbound = (id, body) => ({
-    event: 'message',
-    session: 'default',
-    payload: {
-      from: '923459990001@c.us',
-      fromMe: false,
-      id: { _serialized: `false_923459990001@c.us_${id}` },
-      body,
-      _data: { notifyName: 'Kamran' },
-      timestamp: Math.floor(Date.now() / 1000),
-    },
+test('a new member is added to Chatwoot with their welcome message, once', async () => {
+  const { token } = await setup();
+  // A fake Chatwoot that records requests (no real Chatwoot is contacted).
+  const cw = [];
+  const chatwoot = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://x');
+      cw.push({ method: req.method, path: url.pathname, body: body ? JSON.parse(body) : null });
+      const send = (data) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      if (url.pathname.endsWith('/contacts/search')) return send({ payload: [] });
+      if (req.method === 'POST' && url.pathname.endsWith('/contacts')) {
+        return send({ payload: { contact: { id: 501, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-501' }] } } });
+      }
+      if (url.pathname.endsWith('/contacts/501/conversations')) return send({ payload: [] });
+      if (req.method === 'POST' && url.pathname.endsWith('/conversations')) return send({ id: 901, status: 'open' });
+      if (url.pathname.endsWith('/conversations/901/messages')) return send(req.method === 'POST' ? { id: 1001 } : { payload: [] });
+      return send({});
+    });
   });
-  const first = await request('/integrations/waha/webhook', { method: 'POST', body: inbound('l-1', 'Salam, fees kitni hai?'), headers });
-  assert.equal(first.status, 200);
-  assert.equal(first.data.queued, true, 'no longer ignored');
-  const lead = await GymInquiry.findOne({ gym: gymId, source: 'whatsapp' });
-  assert.equal(lead.name, 'Kamran');
-  assert.equal(lead.phone, '+923459990001');
-  assert.equal(lead.message, 'Salam, fees kitni hai?');
-  const msg = await ChatwootMessage.findOne({ providerMessageId: 'false_923459990001@c.us_l-1' });
-  assert.equal(String(msg.member), String(lead._id));
-  assert.ok(await ChatwootInboundSyncJob.exists({ message: msg._id }), 'queued for Chatwoot');
+  chatwoot.listen(0, '127.0.0.1');
+  await once(chatwoot, 'listening');
+  try {
+    const configured = await request('/settings/integrations/chatwoot', {
+      method: 'PATCH',
+      token,
+      body: {
+        baseUrl: `http://127.0.0.1:${chatwoot.address().port}`,
+        accountId: '123',
+        inboxId: '77',
+        apiToken: `test-chatwoot-api-token-${randomUUID()}-long-enough`,
+        webhookSecret: `test-chatwoot-webhook-secret-${randomUUID()}-long-enough`,
+      },
+    });
+    assert.equal(configured.status, 200);
 
-  // The second message joins the same lead.
-  await request('/integrations/waha/webhook', { method: 'POST', body: inbound('l-2', 'Timings?'), headers });
-  assert.equal(await GymInquiry.countDocuments({ gym: gymId, source: 'whatsapp' }), 1);
+    const created = await request('/members', { method: 'POST', token, body: { fullName: 'Chatwoot Member', phone: '0300-5550007' } });
+    assert.equal(created.status, 201);
+    assert.equal(cw.length, 0, 'nothing reaches Chatwoot until the gym computer sends the WhatsApp');
+    assert.deepEqual(await processCustomerMessages(), { sent: 1, failed: 0 });
 
-  // The lead is a valid chat subject, and the AI is told it is not a member yet.
-  const subject = await findChatSubject(gymId, lead._id);
-  assert.equal(subject.isLead, true);
-  assert.equal(subject.phone, '+923459990001');
-  const prompt = buildAutoReplyPrompt({ gym: { name: 'G' }, plans: [], member: subject, history: [], messages: ['hi'] });
-  assert.ok(prompt.includes('NOT a member yet'));
+    assert.ok(cw.some((r) => r.method === 'POST' && r.path.endsWith('/contacts') && r.body.name === 'Chatwoot Member'), 'contact created');
+    const note = cw.find((r) => r.method === 'POST' && r.path.endsWith('/conversations/901/messages'));
+    assert.equal(note.body.private, true);
+    assert.ok(note.body.content.startsWith('Welcome message sent on WhatsApp by GymSmart:'));
+    assert.match(note.body.source_id, /^gymsmart-notice:/);
+    const stored = await ChatwootMessage.findOne({ member: created.data._id, private: true });
+    assert.equal(stored.syncStatus, 'synced');
+    assert.equal(stored.whatsappStatus, '', 'a notice never counts as a staff reply (the AI keeps answering)');
 
-  // The lead's WhatsApp chat appears in its inquiry conversation.
-  const thread = await request(`/inquiries/${lead._id}/messages`, { token });
-  assert.deepEqual(thread.data.messages.filter((m) => m.kind === 'whatsapp_chat').map((m) => m.text), ['Salam, fees kitni hai?', 'Timings?']);
-
-  // Converting the lead moves the chat to the member; later messages go to the member directly.
-  const converted = await request(`/inquiries/${lead._id}/convert`, { method: 'POST', token, body: { planId: String(plan._id), amountPaid: 0, method: 'cash' } });
-  assert.equal(converted.status, 201);
-  const memberId = converted.data.member._id;
-  assert.equal(await ChatwootMessage.countDocuments({ member: memberId }), 2);
-  assert.equal(await ChatwootMessage.countDocuments({ member: lead._id }), 0);
-  await request('/integrations/waha/webhook', { method: 'POST', body: inbound('l-3', 'Thanks!'), headers });
-  assert.equal(String((await ChatwootMessage.findOne({ providerMessageId: 'false_923459990001@c.us_l-3' })).member), String(memberId));
-  assert.equal(await GymInquiry.countDocuments({ gym: gymId, source: 'whatsapp' }), 1, 'no new lead for a member');
-});
-
-test('adding a member directly with a lead\'s phone takes over the lead and its chat', async () => {
-  const { token, gymId } = await setup();
-  const headers = { 'X-WAHA-Webhook-Secret': process.env.WAHA_WEBHOOK_SECRET };
-  await request('/integrations/waha/webhook', {
-    method: 'POST',
-    headers,
-    body: {
-      event: 'message',
-      session: 'default',
-      payload: { from: '923459990002@c.us', fromMe: false, id: { _serialized: 'false_923459990002@c.us_d-1' }, body: 'Hello', timestamp: Math.floor(Date.now() / 1000) },
-    },
-  });
-  const lead = await GymInquiry.findOne({ gym: gymId, source: 'whatsapp' });
-  assert.equal(lead.name, 'WhatsApp +923459990002', 'named by number when WhatsApp gives no name');
-  const created = await request('/members', { method: 'POST', token, body: { fullName: 'Direct Add', phone: '0345-9990002' } });
-  assert.equal(created.status, 201);
-  const updated = await GymInquiry.findById(lead._id);
-  assert.equal(updated.status, 'converted');
-  assert.equal(String(updated.convertedMember), String(created.data._id));
-  assert.equal(await ChatwootMessage.countDocuments({ member: created.data._id }), 1);
-  assert.ok(await Member.exists({ _id: created.data._id }));
+    // The same notice is never posted twice.
+    const { addMemberNoticeToChatwoot } = await import('../src/services/chatwoot.js');
+    const posts = cw.filter((r) => r.method === 'POST' && r.path.endsWith('/messages')).length;
+    const doc = await CustomerMessage.findOne({ member: created.data._id, channel: 'whatsapp' });
+    assert.equal(await addMemberNoticeToChatwoot({ gymId: doc.gym, memberId: doc.member, noticeId: doc._id, text: 'x' }), 'duplicate');
+    assert.equal(cw.filter((r) => r.method === 'POST' && r.path.endsWith('/messages')).length, posts);
+  } finally {
+    chatwoot.close();
+    await once(chatwoot, 'close');
+  }
 });

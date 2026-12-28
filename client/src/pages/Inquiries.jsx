@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarClock, Globe, Mail, MessageCircle, MessagesSquare, Phone, Send, UserPlus } from 'lucide-react';
+import { CalendarClock, Mail, MessagesSquare, Phone, Send, UserPlus } from 'lucide-react';
 import MessageHistory from '../components/MessageHistory.jsx';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -26,11 +26,6 @@ import {
 
 const todayKey = () => gymToday();
 
-// A WhatsApp lead's first message is already shown as the inquiry text above the conversation.
-function withoutFirstMessage({ inquiry, messages }) {
-  const first = messages.findIndex((m) => m.kind === 'whatsapp_chat' && m.direction === 'incoming' && m.text === inquiry.message);
-  return first === -1 ? messages : messages.filter((_, i) => i !== first);
-}
 const dayKeyOf = (d) => (d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(d)) : '');
 
 export default function Inquiries() {
@@ -89,7 +84,7 @@ export default function Inquiries() {
     <div>
       <PageHeader
         title="Leads & inquiries"
-        subtitle="People who contacted you from your public gym page or messaged your WhatsApp. They get an automatic answer; reply, follow up and convert them into members."
+        subtitle="People who contacted you from your public gym page. They get an automatic answer; reply, follow up and convert them into members."
         actions={
           <Select id="inq-filter" aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="all">All statuses</option>
@@ -125,12 +120,6 @@ export default function Inquiries() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold">{inq.name}</h3>
                       <StatusBadge status={inq.status} />
-                      <Badge tone={inq.source === 'whatsapp' ? 'green' : 'slate'}>
-                        <span className="inline-flex items-center gap-1">
-                          {inq.source === 'whatsapp' ? <MessageCircle size={12} aria-hidden="true" /> : <Globe size={12} aria-hidden="true" />}
-                          {inq.source === 'whatsapp' ? 'WhatsApp lead' : 'Website'}
-                        </span>
-                      </Badge>
                       {inq.autoResponse?.status === 'sent' && (
                         <Badge tone="teal">Auto-answered{inq.autoResponse.author === 'ai' ? ' by AI' : ''}</Badge>
                       )}
@@ -307,7 +296,7 @@ export default function Inquiries() {
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
               <p className="mb-1 text-xs text-slate-500">
-                {thread.inquiry.source === 'whatsapp' ? 'First WhatsApp message' : 'Inquiry from the website'} ·{' '}
+                Inquiry from the website ·{' '}
                 {new Date(thread.inquiry.createdAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}
               </p>
               <p className="whitespace-pre-wrap">{thread.inquiry.message}</p>
@@ -316,7 +305,7 @@ export default function Inquiries() {
               <LoadingState rows={2} />
             ) : (
               <div className="max-h-80 overflow-y-auto pr-1">
-                <MessageHistory messages={withoutFirstMessage(thread)} empty="No messages sent yet." />
+                <MessageHistory messages={thread.messages} empty="No messages sent yet." />
               </div>
             )}
             <form
@@ -376,7 +365,7 @@ export default function Inquiries() {
                 <Send size={16} /> Send reply
               </Button>
               <p className="text-xs text-slate-500">
-                WhatsApp messages are sent by the gym computer; emails are sent straight away. Chats with WhatsApp leads also appear in Chatwoot.
+                WhatsApp messages are sent by the gym computer; emails are sent straight away.
               </p>
             </form>
           </div>

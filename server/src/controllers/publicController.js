@@ -8,8 +8,7 @@ import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
 import { publicGallery } from './galleryController.js';
 import { alertNewInquiry } from '../services/inquiryAlerts.js';
-import { autoRespondToInquiry, inquiryChatId, inquiryThread, replyToInquiry } from '../services/inquiryResponder.js';
-import { moveLeadChatToMember } from '../services/chatwoot.js';
+import { autoRespondToInquiry, inquiryThread, replyToInquiry } from '../services/inquiryResponder.js';
 import { cleanEmailAddress } from '../services/mailer.js';
 
 const PUBLIC_GYM_SELECT =
@@ -212,8 +211,6 @@ export const submitInquiry = asyncHandler(async (req, res) => {
     interestedPlan: planId,
     message: cleanMessage,
     status: 'new',
-    source: 'web',
-    whatsappChatId: inquiryChatId(cleanPhone),
   });
 
   // Serverless hosting (Vercel) may freeze the function as soon as it responds, so alert first there.
@@ -316,8 +313,6 @@ export const convertInquiry = asyncHandler(async (req, res) => {
     { $set: { status: 'converted', convertedMember: member._id } },
     { returnDocument: 'after' }
   );
-  // A WhatsApp lead's chat history (and its Chatwoot conversation) now belongs to the new member.
-  await moveLeadChatToMember({ gymId: req.gymId, inquiryId: inquiry._id, memberId: member._id });
   await logActivity(req.gymId, req.user._id, 'Converted inquiry to member', 'GymInquiry', inquiry._id, {
     member: member.fullName,
     memberCode: member.memberCode,

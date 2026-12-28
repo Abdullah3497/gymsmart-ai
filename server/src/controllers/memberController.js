@@ -12,12 +12,9 @@ import {
   Payment,
   Attendance,
   FollowUp,
-  GymInquiry,
   OutboundMessage,
   RenewalRequest,
 } from '../models/index.js';
-import { moveLeadChatToMember } from '../services/chatwoot.js';
-import { normalizePakistaniWhatsAppNumber } from '../services/waha.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex, parsePagination } from '../middleware/validate.js';
@@ -227,21 +224,6 @@ export async function createMemberFromInput(req, body) {
     fullName,
     memberCode,
   });
-
-  // Open inquiries / WhatsApp leads with this phone now belong to the member (chat history moves too).
-  // The inquiry being converted is 'converting' and is handled by convertInquiry itself.
-  const chatId = normalizePakistaniWhatsAppNumber(String(phone));
-  if (chatId) {
-    const leads = await GymInquiry.find({
-      gym: req.gymId,
-      whatsappChatId: chatId,
-      status: { $nin: ['converted', 'converting'] },
-    }).select('_id');
-    for (const lead of leads) {
-      await moveLeadChatToMember({ gymId: req.gymId, inquiryId: lead._id, memberId: member._id });
-      await GymInquiry.updateOne({ _id: lead._id, gym: req.gymId }, { $set: { status: 'converted', convertedMember: member._id } });
-    }
-  }
 
   // Tell the new member they have joined (WhatsApp from the gym computer, email straight away).
   let welcome = null;

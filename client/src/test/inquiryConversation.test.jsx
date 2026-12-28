@@ -11,10 +11,10 @@ vi.mock('../context/ToastContext.jsx', () => ({ useToast: () => toast }));
 
 const webInquiry = {
   _id: 'i1', name: 'Hina Akhtar', email: 'hina@visitor.test', phone: '0321-5550001', message: 'What are your fees?',
-  status: 'new', source: 'web', autoResponse: { status: 'sent', author: 'ai' }, createdAt: '2026-12-29T10:00:00Z',
+  status: 'new', autoResponse: { status: 'sent', author: 'ai' }, createdAt: '2026-12-29T10:00:00Z',
 };
-const lead = {
-  _id: 'i2', name: 'Kamran', email: '', phone: '+923459990001', message: 'Salam', status: 'new', source: 'whatsapp',
+const other = {
+  _id: 'i2', name: 'Kamran', email: 'kamran@visitor.test', phone: '', message: 'Salam', status: 'new',
   createdAt: '2026-12-29T11:00:00Z',
 };
 const ack = {
@@ -27,7 +27,7 @@ beforeEach(() => {
   apiPost.mockReset();
   toast.success.mockReset();
   apiGet.mockImplementation((url) => {
-    if (url === '/inquiries') return Promise.resolve({ data: [webInquiry, lead] });
+    if (url === '/inquiries') return Promise.resolve({ data: [webInquiry, other] });
     if (url === '/plans') return Promise.resolve({ data: [] });
     if (url === '/inquiries/i1/messages') return Promise.resolve({ data: { inquiry: webInquiry, messages: [ack] } });
     return Promise.resolve({ data: {} });
@@ -35,12 +35,10 @@ beforeEach(() => {
 });
 
 describe('Inquiries → conversation and reply', () => {
-  it('shows the source and auto-answer, the conversation, and sends a staff reply', async () => {
+  it('shows the auto-answer, the conversation, and sends a staff reply', async () => {
     const { default: Inquiries } = await import('../pages/Inquiries.jsx');
     render(<MemoryRouter><Inquiries /></MemoryRouter>);
-    expect(await screen.findByText('Website')).toBeInTheDocument();
-    expect(screen.getByText('WhatsApp lead')).toBeInTheDocument();
-    expect(screen.getByText('Auto-answered by AI')).toBeInTheDocument();
+    expect(await screen.findByText('Auto-answered by AI')).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: /conversation & reply/i })[0]);
     expect(await screen.findByText('Hi Hina, our Monthly plan is PKR 3,000.')).toBeInTheDocument();

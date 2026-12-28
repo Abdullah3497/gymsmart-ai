@@ -1,6 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { ChatwootInboundSyncJob, ChatwootMessage, Gym, GymInquiry, Member, OutboundMessage } from '../models/index.js';
-import { alertNewInquiry } from './inquiryAlerts.js';
+import { ChatwootInboundSyncJob, ChatwootMessage, Gym, Member, OutboundMessage } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { transitionOutboundMessage } from './renewalDispatch.js';
 import {
@@ -63,44 +62,6 @@ async function findMemberByPhone(gymId, chatId) {
     (member) => normalizePakistaniWhatsAppNumber(member.phone) === chatId
   );
   return matches.length === 1 ? matches[0] : null;
-}
-
-function senderName(payload) {
-  const data = objectValue(payload._data);
-  const name = [data.notifyName, payload.notifyName, data.pushName, payload.pushName].find(
-    (value) => typeof value === 'string' && value.trim()
-  );
-  return name ? name.trim().slice(0, 120) : '';
-}
-
-/**
- * A non-member messaged the gym's WhatsApp: find their open inquiry (from the website form or an
- * earlier WhatsApp message) or create a WhatsApp lead, so the message reaches Chatwoot and the AI
- * can answer. A new lead also alerts the owner like a website inquiry.
- */
-async function findOrCreateLead({ gymId, chatId, content, payload }) {
-  const open = { gym: gymId, whatsappChatId: chatId, status: { $nin: ['converted', 'converting'] } };
-  let lead = await GymInquiry.findOne(open).sort({ createdAt: -1 });
-  if (lead) return lead;
-  const digits = chatId.replace(/@c\.us$/, '');
-  lead = await GymInquiry.create({
-    gym: gymId,
-    name: senderName(payload) || `WhatsApp +${digits}`,
-    phone: `+${digits}`,
-    message: content.slice(0, 1000),
-    status: 'new',
-    source: 'whatsapp',
-    whatsappChatId: chatId,
-  });
-  // Two messages arriving together may both create a lead: keep the oldest.
-  const [first] = await GymInquiry.find(open).sort({ createdAt: 1 }).limit(1);
-  if (first && String(first._id) !== String(lead._id)) {
-    await GymInquiry.deleteOne({ _id: lead._id, gym: gymId });
-    return first;
-  }
-  console.info(JSON.stringify({ level: 'info', event: 'waha_lead_created', gymId: gymId.toString(), inquiryId: lead._id.toString() }));
-  alertNewInquiry({ gymId, inquiry: lead }).catch(() => {});
-  return lead;
 }
 
 async function ensureInboundJob(message) {
@@ -209,10 +170,16 @@ export async function processWahaWebhook(req, { fetchImpl = fetch } = {}) {
     return ignored('sender_phone_unknown', { webhookEvent: event, kind: from.split('@')[1] });
   }
 
-  // A member, or else a WhatsApp lead (non-member): both reach Chatwoot and the AI auto-reply.
-  const member =
-    (await findMemberByPhone(gymId, chatId)) ||
-    (await findOrCreateLead({ gymId, chatId, content, payload }));
+  const member = await findMemberByPhone(gymId, chatId);
+  if (!member) {
+    console.info(JSON.stringify({
+      level: 'info',
+      event: 'waha_inbound_unmatched_member',
+      gymId: gymId.toString(),
+      providerMessageId: id,
+    }));
+    return { ok: true, ignored: true };
+  }
 
   let message = await ChatwootMessage.findOne({
     gym: gymId,

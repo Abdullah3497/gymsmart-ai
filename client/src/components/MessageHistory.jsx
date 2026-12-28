@@ -9,7 +9,6 @@ const KIND_LABELS = {
   renewal_confirmation: 'Renewal confirmation',
   renewal_request_approved: 'Renewal request approved',
   renewal_request_rejected: 'Renewal request declined',
-  whatsapp_chat: 'WhatsApp chat',
 };
 
 const STATUS_TONES = { sent: 'green', received: 'teal', queued: 'amber', sending: 'amber', failed: 'red', skipped: 'slate' };

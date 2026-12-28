@@ -8,7 +8,6 @@ import {
   ChatwootWebhookReceipt,
   FollowUp,
   Gym,
-  GymInquiry,
   Member,
   MembershipPlan,
   OutboundMessage,
@@ -166,50 +165,6 @@ function contactPhone(value) {
   return /^923\d{9}$/.test(digits) ? `+${digits}` : '';
 }
 
-/**
- * Who a WhatsApp conversation belongs to: a member, or a WhatsApp lead (a non-member who messaged
- * the gym, stored as a GymInquiry). Chatwoot records keep the id in their `member` field for both;
- * when a lead becomes a member, moveLeadChatToMember re-points them. Returns a member document, or
- * a member-like object for a lead (isLead: true), or null.
- */
-export async function findChatSubject(gymId, id, { withPlan = false } = {}) {
-  if (!id) return null;
-  const query = Member.findOne({ _id: id, gym: gymId });
-  const member = await (withPlan ? query.populate('currentPlan', 'name') : query);
-  if (member) return member;
-  const lead = await GymInquiry.findOne({ _id: id, gym: gymId, status: { $ne: 'converted' } }).lean();
-  if (!lead) return null;
-  return {
-    _id: lead._id,
-    isLead: true,
-    fullName: lead.name,
-    phone: lead.phone || (lead.whatsappChatId || '').replace(/@c\.us$/, ''),
-    email: lead.email || '',
-    membershipStatus: 'lead',
-    currentPlan: null,
-    membershipExpiryDate: null,
-    paymentStatus: '',
-  };
-}
-
-/** A lead became a member: their WhatsApp chat history and Chatwoot conversation move with them. */
-export async function moveLeadChatToMember({ gymId, inquiryId, memberId }) {
-  const filter = { gym: gymId, member: inquiryId };
-  const update = { $set: { member: memberId } };
-  try {
-    // The member is new, so they have no Chatwoot contact mapping of their own yet.
-    const hasOwn = await ChatwootContact.exists({ gym: gymId, member: memberId });
-    await Promise.all([
-      hasOwn ? ChatwootContact.deleteMany(filter) : ChatwootContact.updateMany(filter, update),
-      ChatwootConversation.updateMany(filter, update),
-      ChatwootMessage.updateMany(filter, update),
-      ChatwootInboundSyncJob.updateMany(filter, update),
-    ]);
-  } catch (error) {
-    logEvent('error', 'chatwoot_lead_move_failed', { gymId: String(gymId), errorCode: error?.code || error?.message || 'error' });
-  }
-}
-
 function contactIdentifier(gymId, memberId) {
   return `gymsmart:${gymId.toString()}:${memberId.toString()}`;
 }
@@ -353,18 +308,18 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
   const config = await getApiConfig(gymId);
   if (!config) throw new AppError('Chatwoot is not configured', 503);
 
-  const member = await findChatSubject(gymId, memberId);
+  const member = await Member.findOne({ _id: memberId, gym: gymId });
   if (!member) throw new AppError('Member not found', 404);
 
   const { mapping, leaseId } = await claimContactMapping({ gymId, memberId, config });
   const identifier = contactIdentifier(gymId, memberId);
   const payload = {
-    name: member.isLead ? `${member.fullName} (WhatsApp lead)` : member.fullName,
+    name: member.fullName,
     identifier,
     inbox_id: Number(config.inboxId),
     custom_attributes: {
       gymSmartGymId: gymId.toString(),
-      ...(member.isLead ? { gymSmartLeadId: memberId.toString(), gymSmartType: 'lead' } : { gymSmartMemberId: memberId.toString(), gymSmartType: 'member' }),
+      gymSmartMemberId: memberId.toString(),
     },
     ...(member.email ? { email: member.email } : {}),
     ...(contactPhone(member.phone) ? { phone_number: contactPhone(member.phone) } : {}),
@@ -725,6 +680,70 @@ async function syncOutboundMessage({ config, outbound, member, contact, fetchImp
   return { conversation, message };
 }
 
+/**
+ * Put a notification GymSmart sent a member on WhatsApp (welcome message, receipt, renewal
+ * confirmation) into the member's Chatwoot conversation as a private note, creating the Chatwoot
+ * contact and conversation if needed. So a new member appears in Chatwoot with their welcome
+ * message. Runs on the gym computer after the WhatsApp send. Never throws; returns the outcome.
+ */
+export async function addMemberNoticeToChatwoot({ gymId, memberId, noticeId, text, fetchImpl = fetch }) {
+  try {
+    const config = await getApiConfig(gymId);
+    if (!config) return 'off';
+    const member = await Member.findOne({ _id: memberId, gym: gymId });
+    if (!member || member.membershipStatus === 'archived') return 'skipped';
+    const contact = await syncMemberContact({ gymId, memberId, fetchImpl });
+    const conversation = await mapConversation({ config, contact, member, gymId, fetchImpl });
+    const externalId = `gymsmart-notice:${noticeId}`;
+    let local;
+    try {
+      local = await ChatwootMessage.findOneAndUpdate(
+        { accountId: config.accountId, externalId },
+        {
+          $setOnInsert: {
+            gym: gymId,
+            member: member._id,
+            accountId: config.accountId,
+            conversationId: conversation.conversationId,
+            externalId,
+            direction: 'outgoing',
+            private: true,
+            content: text,
+            syncStatus: 'pending',
+            sentAt: new Date(),
+          },
+        },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+      );
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      local = await ChatwootMessage.findOne({ accountId: config.accountId, externalId });
+    }
+    if (!local || local.member.toString() !== member._id.toString()) return 'failed';
+    if (local.syncStatus === 'synced') return 'duplicate';
+    const created = responseObject(
+      await chatwootRequest(
+        config,
+        accountPath(config, `/conversations/${encodeURIComponent(conversation.conversationId)}/messages`),
+        {
+          method: 'POST',
+          body: { content: text, message_type: 'outgoing', private: true, source_id: externalId },
+          fetchImpl,
+        }
+      )
+    );
+    const chatwootMessageId = numericId(created.id);
+    await ChatwootMessage.updateOne(
+      { _id: local._id },
+      { $set: { syncStatus: 'synced', lastError: '', conversationId: conversation.conversationId, ...(chatwootMessageId ? { chatwootMessageId } : {}) } }
+    );
+    return 'synced';
+  } catch (error) {
+    logEvent('error', 'chatwoot_member_notice_failed', { gymId: String(gymId), errorCode: chatwootErrorCode(error) });
+    return 'failed';
+  }
+}
+
 async function syncOneOutboundJob(job, { config, fetchImpl }) {
   const outbound = await OutboundMessage.findOne({
     _id: job.outbound,
@@ -921,7 +940,7 @@ export async function processChatwootWebhook(req) {
       contactId,
     });
     if (!mapping) return { ok: true, ignored: true };
-    const member = await findChatSubject(mapping.gym, mapping.member);
+    const member = await Member.findOne({ _id: mapping.member, gym: mapping.gym });
     if (!member) return { ok: true, ignored: true };
 
     const conversationStatus =
@@ -1201,7 +1220,7 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   const conversationId = String(latest.conversationId || '');
   if (!/^\d+$/.test(conversationId)) return 'waiting';
 
-  const member = await findChatSubject(gymId, memberId, { withPlan: true });
+  const member = await Member.findOne({ _id: memberId, gym: gymId }).populate('currentPlan', 'name');
   if (!member || member.membershipStatus === 'archived') {
     return markAutoReply(ids, gymId, 'skipped', 'member_unavailable');
   }
@@ -1552,7 +1571,7 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
         providerMessageId: claimed.providerMessageId,
         direction: 'incoming',
       }),
-      findChatSubject(claimed.gym, claimed.member),
+      Member.findOne({ _id: claimed.member, gym: claimed.gym }),
     ]);
     if (!localMessage || !member) {
       throw new ChatwootServiceError('chatwoot_inbound_mapping_missing', { statusCode: 404 });

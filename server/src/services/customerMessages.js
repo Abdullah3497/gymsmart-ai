@@ -1,7 +1,16 @@
 import { backgroundWorkersEnabled } from '../config/env.js';
 import { CustomerMessage, Gym } from '../models/index.js';
 import { cleanEmailAddress, isMailConfigured, sendMail } from './mailer.js';
+import { addMemberNoticeToChatwoot } from './chatwoot.js';
 import { normalizePakistaniWhatsAppNumber, sendWahaText } from './waha.js';
+
+const NOTICE_LABELS = {
+  welcome: 'Welcome message',
+  payment_receipt: 'Payment receipt',
+  renewal_confirmation: 'Renewal confirmation',
+  renewal_request_approved: 'Renewal request approved',
+  renewal_request_rejected: 'Renewal request declined',
+};
 
 /**
  * Notifications to members and inquiry visitors (welcome, receipts, renewal confirmations,
@@ -264,6 +273,16 @@ export async function processCustomerMessages({ fetchImpl = fetch, now = new Dat
         );
         sent += 1;
         logEvent('info', 'customer_whatsapp_sent', { gymId: String(doc.gym), kind: doc.kind, messageId: String(doc._id) });
+        // Members' notifications also go into their Chatwoot conversation (adds new members there).
+        if (doc.member && NOTICE_LABELS[doc.kind]) {
+          await addMemberNoticeToChatwoot({
+            gymId: doc.gym,
+            memberId: doc.member,
+            noticeId: doc._id,
+            text: `${NOTICE_LABELS[doc.kind]} sent on WhatsApp by GymSmart:\n\n${doc.text}`,
+            fetchImpl,
+          });
+        }
       } catch (error) {
         const code = String(error?.message || 'whatsapp_failed').slice(0, 80);
         // Retry only when WAHA was certainly not reached; an unknown outcome (timeout) is final.

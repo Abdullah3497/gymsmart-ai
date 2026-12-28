@@ -1,4 +1,4 @@
-import { ChatwootMessage, CustomerMessage, Gym, GymInquiry, MembershipPlan } from '../models/index.js';
+import { CustomerMessage, Gym, GymInquiry, MembershipPlan } from '../models/index.js';
 import { AppError } from '../utils/AppError.js';
 import { formatPkr, notifyCustomer } from './customerMessages.js';
 import { generateJson, isGeminiConfigured } from './gemini.js';
@@ -16,7 +16,7 @@ function clean(value, max = 300) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-export function inquiryChatId(phone) {
+function inquiryChatId(phone) {
   return normalizePakistaniWhatsAppNumber(String(phone || '')) || '';
 }
 
@@ -181,33 +181,10 @@ export async function replyToInquiry({ gymId, inquiryId, text, user, channels })
 export async function inquiryThread({ gymId, inquiryId }) {
   const inquiry = await GymInquiry.findOne({ _id: inquiryId, gym: gymId }).lean();
   if (!inquiry) throw new AppError('Inquiry not found', 404);
-  const owner = inquiry.convertedMember || inquiry._id;
-  const [sent, chat] = await Promise.all([
-    CustomerMessage.find({ gym: gymId, inquiry: inquiry._id })
-      .select('kind channel recipient text author status lastError sentAt createdAt createdBy')
-      .populate('createdBy', 'name')
-      .lean(),
-    // A WhatsApp lead's chat (messages to/from the gym's WhatsApp, also shown in Chatwoot).
-    inquiry.whatsappChatId
-      ? ChatwootMessage.find({ gym: gymId, member: owner, private: false })
-          .select('direction content aiGenerated whatsappStatus sentAt createdAt')
-          .sort({ sentAt: -1 })
-          .limit(50)
-          .lean()
-      : [],
-  ]);
-  const messages = [
-    ...sent.map((m) => ({ ...m, direction: 'outgoing' })),
-    ...chat.map((m) => ({
-      _id: m._id,
-      kind: 'whatsapp_chat',
-      channel: 'whatsapp',
-      direction: m.direction,
-      text: m.content,
-      author: m.direction === 'incoming' ? 'visitor' : m.aiGenerated ? 'ai' : 'staff',
-      status: m.direction === 'incoming' ? 'received' : m.whatsappStatus || 'sent',
-      createdAt: m.sentAt || m.createdAt,
-    })),
-  ].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  const messages = await CustomerMessage.find({ gym: gymId, inquiry: inquiry._id })
+    .select('kind channel recipient text author status lastError sentAt createdAt createdBy')
+    .populate('createdBy', 'name')
+    .sort({ createdAt: 1 })
+    .lean();
   return { inquiry, messages };
 }
