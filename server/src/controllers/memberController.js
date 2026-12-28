@@ -5,6 +5,7 @@ import {
   ChatwootMessage,
   ChatwootInboundSyncJob,
   ChatwootSyncJob,
+  CustomerMessage,
   Gym,
   Member,
   Membership,
@@ -35,6 +36,7 @@ import {
   syncExpiredMemberships,
 } from '../services/membershipService.js';
 import { notify } from '../services/notifications.js';
+import { deleteChatwootContactsForMember } from '../services/chatwoot.js';
 import {
   listCustomerMessages,
   notifyCustomer,
@@ -322,13 +324,24 @@ export const deleteMember = asyncHandler(async (req, res) => {
     Payment.exists({ gym: req.gymId, member: member._id }),
     Membership.exists({ gym: req.gymId, member: member._id, paidTotalMinor: { $gt: 0 } }),
   ]);
-  if (hasPayments || hasPaidMembership) {
+  // Only the owner may delete a member with payment records, and only when asking for it explicitly
+  // (?includePayments=true): their payments are deleted too and leave the reports.
+  const includePayments = req.query.includePayments === 'true';
+  if ((hasPayments || hasPaidMembership) && !(includePayments && req.user.role === 'owner')) {
     throw new AppError(
-      'This member has payment records and cannot be deleted. Archive the member instead; their payment history is kept.',
+      req.user.role === 'owner'
+        ? 'This member has payment records. Confirm deleting the member together with their payment history. Archive the member instead to keep it.'
+        : 'This member has payment records and cannot be deleted. Archive the member instead; their payment history is kept.',
       409
     );
   }
+  const deletedPayments = hasPayments ? await Payment.countDocuments({ gym: req.gymId, member: member._id }) : 0;
+  // Remove the member's Chatwoot contact too (reachable from the gym computer), so adding them again
+  // starts a clean contact. Never blocks the delete.
+  await deleteChatwootContactsForMember({ gymId: req.gymId, memberId: member._id });
   await Promise.all([
+    Payment.deleteMany({ gym: req.gymId, member: member._id }),
+    CustomerMessage.deleteMany({ gym: req.gymId, member: member._id }),
     Membership.deleteMany({ gym: req.gymId, member: member._id }),
     Attendance.deleteMany({ gym: req.gymId, member: member._id }),
     FollowUp.deleteMany({ gym: req.gymId, member: member._id }),
@@ -342,8 +355,12 @@ export const deleteMember = asyncHandler(async (req, res) => {
     deleteMemberTrainingRecords(req.gymId, member._id),
   ]);
   await member.deleteOne();
-  await logActivity(req.gymId, req.user._id, 'Deleted member', 'Member', req.params.id);
-  res.json({ message: 'Member deleted' });
+  await logActivity(req.gymId, req.user._id, 'Deleted member', 'Member', req.params.id, {
+    fullName: member.fullName,
+    memberCode: member.memberCode,
+    ...(deletedPayments ? { deletedPayments } : {}),
+  });
+  res.json({ message: 'Member deleted', deletedPayments });
 });
 
 export const renewMember = asyncHandler(async (req, res) => {

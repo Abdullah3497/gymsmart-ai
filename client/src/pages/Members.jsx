@@ -49,6 +49,8 @@ export default function Members() {
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState(null);
+  // Second step: the member has payment records, and the owner confirms deleting those too.
+  const [removePayments, setRemovePayments] = useState(false);
 
   async function load() {
     const { data: res } = await api.get('/members', { params: { q, status, planId, page, limit: 8 } });
@@ -221,19 +223,33 @@ export default function Members() {
 
       <ConfirmDialog
         open={Boolean(remove)}
-        title="Delete member?"
-        body={`This permanently deletes ${remove?.fullName} and related membership, payment, and attendance history.`}
-        confirmLabel="Delete"
+        title={removePayments ? 'Delete member and payment history?' : 'Delete member?'}
+        body={
+          removePayments
+            ? `${remove?.fullName} has payment records. Deleting also removes their payments, receipts and membership history, and their amounts leave your reports. This cannot be undone. Archive instead if you want to keep the history.`
+            : `This permanently deletes ${remove?.fullName} and related membership, payment, and attendance history.`
+        }
+        confirmLabel={removePayments ? 'Delete with payments' : 'Delete'}
         danger
-        onClose={() => setRemove(null)}
+        onClose={() => {
+          setRemove(null);
+          setRemovePayments(false);
+        }}
         onConfirm={async () => {
           try {
-            await api.delete(`/members/${remove._id}`);
+            await api.delete(`/members/${remove._id}${removePayments ? '?includePayments=true' : ''}`);
             toast.success('Member deleted');
             setRemove(null);
+            setRemovePayments(false);
             load();
           } catch (e) {
-            toast.error(e.response?.data?.message || 'Delete failed');
+            const message = e.response?.data?.message || 'Delete failed';
+            // Owners can confirm deleting a member with payment records (the server checks the role).
+            if (!removePayments && e.response?.status === 409 && message.includes('Confirm deleting')) {
+              setRemovePayments(true);
+              return;
+            }
+            toast.error(message);
           }
         }}
       />

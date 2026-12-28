@@ -744,6 +744,28 @@ export async function addMemberNoticeToChatwoot({ gymId, memberId, noticeId, tex
   }
 }
 
+/** Delete a member's contact (and so their conversations) in Chatwoot. Best effort; never throws. */
+export async function deleteChatwootContactsForMember({ gymId, memberId, fetchImpl = fetch }) {
+  try {
+    const config = await getApiConfig(gymId);
+    if (!config) return 'off';
+    const mappings = await ChatwootContact.find({ gym: gymId, member: memberId, contactId: { $ne: null } }).select('contactId');
+    for (const mapping of mappings) {
+      const contactId = numericId(mapping.contactId);
+      if (!contactId) continue;
+      try {
+        await chatwootRequest(config, accountPath(config, `/contacts/${encodeURIComponent(contactId)}`), { method: 'DELETE', fetchImpl });
+      } catch (error) {
+        if (!(error instanceof ChatwootServiceError) || error.statusCode !== 404) throw error;
+      }
+    }
+    return 'deleted';
+  } catch (error) {
+    logEvent('error', 'chatwoot_contact_delete_failed', { gymId: String(gymId), errorCode: chatwootErrorCode(error) });
+    return 'failed';
+  }
+}
+
 async function syncOneOutboundJob(job, { config, fetchImpl }) {
   const outbound = await OutboundMessage.findOne({
     _id: job.outbound,

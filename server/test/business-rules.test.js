@@ -311,6 +311,33 @@ test('E2: members with payment records cannot be deleted; archiving keeps paymen
   assert.equal((await request(`/members/${noMoney.data._id}`, { method: 'DELETE', token })).response.status, 200);
 });
 
+test('E2b: the owner can delete a member with payments after confirming; staff cannot; the phone is free again', async () => {
+  const token = await registerOwner();
+  const plan = await createPlan(token);
+  const number = phone();
+  const paid = await addMember(token, { fullName: 'Delete Me', phone: number, planId: plan._id, amountPaid: 3000, method: 'cash' });
+  assert.equal(paid.response.status, 201);
+
+  const staff = await createStaff(token, { members: true });
+  const byStaff = await request(`/members/${paid.data._id}?includePayments=true`, { method: 'DELETE', token: staff });
+  assert.equal(byStaff.response.status, 409, 'staff can never delete payment history');
+
+  const unconfirmed = await request(`/members/${paid.data._id}`, { method: 'DELETE', token });
+  assert.equal(unconfirmed.response.status, 409);
+  assert.match(unconfirmed.data.message, /Confirm deleting/);
+
+  const confirmed = await request(`/members/${paid.data._id}?includePayments=true`, { method: 'DELETE', token });
+  assert.equal(confirmed.response.status, 200);
+  assert.equal(confirmed.data.deletedPayments, 1);
+  assert.equal(await Payment.countDocuments({ member: paid.data._id }), 0);
+  assert.equal(await Membership.countDocuments({ member: paid.data._id }), 0);
+  assert.equal(await Member.countDocuments({ _id: paid.data._id }), 0);
+
+  // The same person can be added again with the same phone number.
+  const again = await addMember(token, { fullName: 'Delete Me', phone: number });
+  assert.equal(again.response.status, 201);
+});
+
 test('E3: concurrent approvals of one renewal request create exactly one membership; one pending request per member', async () => {
   const owner = await registerOwnerFull();
   const token = owner.token;
