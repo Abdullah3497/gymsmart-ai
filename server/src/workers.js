@@ -1,5 +1,6 @@
 import { backgroundWorkersEnabled } from './config/env.js';
 import { startChatwootSyncWorker } from './services/chatwoot.js';
+import { startCustomerMessageWorker } from './services/customerMessages.js';
 import { startDailyJobsWorker } from './services/dailyJobs.js';
 import { startN8nDeliveryWorker } from './services/n8nWebhook.js';
 import { startRenewalRecoveryWorker } from './services/renewalRecovery.js';
@@ -9,10 +10,11 @@ const DEFAULT_STARTERS = {
   n8nDelivery: startN8nDeliveryWorker,
   chatwootSync: startChatwootSyncWorker,
   renewalRecovery: startRenewalRecoveryWorker,
+  customerMessages: startCustomerMessageWorker,
 };
 
 // Workers that reach the gym's locally hosted messaging services (n8n, WAHA, Chatwoot).
-export const MESSAGING_WORKERS = ['n8nDelivery', 'chatwootSync', 'renewalRecovery'];
+export const MESSAGING_WORKERS = ['n8nDelivery', 'chatwootSync', 'renewalRecovery', 'customerMessages'];
 
 /**
  * Start the background workers for this instance and return the names started.

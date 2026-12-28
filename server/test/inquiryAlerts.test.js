@@ -249,7 +249,9 @@ test('email alert: Reply-To is the visitor, nothing sent until SMTP is set up, f
   assert.equal((await alertNewInquiry({ gymId, inquiry: early })).email, 'off');
 
   // A test transport builds the real message (headers and all) without sending anything.
+  // Owner alerts are collected in `mails`; the visitor's automatic answer in `visitorMails`.
   const mails = [];
+  const visitorMails = [];
   let fail = false;
   setMailTransportFactory(() => {
     const builder = nodemailer.createTransport({ streamTransport: true, buffer: true });
@@ -257,7 +259,7 @@ test('email alert: Reply-To is the visitor, nothing sent until SMTP is set up, f
       sendMail: async (message) => {
         if (fail) throw Object.assign(new Error('Invalid login'), { code: 'EAUTH' });
         const info = await builder.sendMail(message);
-        mails.push({ message, raw: info.message.toString() });
+        (message.to === 'owner@example.test' ? mails : visitorMails).push({ message, raw: info.message.toString() });
         return info;
       },
     };
@@ -285,6 +287,12 @@ test('email alert: Reply-To is the visitor, nothing sent until SMTP is set up, f
   assert.ok(message.html.includes('Sara &lt;script&gt;') && message.html.includes('&lt;b&gt;students&lt;/b&gt;'), 'html is escaped');
   assert.ok(!message.html.includes('<script>') && !message.html.includes('<b>students'));
   assert.ok(message.html.includes('http://localhost:5173/inquiries'));
+
+  // The visitor got an automatic answer too (a template here, as Gemini is not configured in tests).
+  await until(() => visitorMails.length === 1 || null, 'visitor auto-answer sent');
+  assert.equal(visitorMails[0].message.to, 'sara@visitor.test');
+  assert.match(visitorMails[0].message.subject, /^We received your inquiry/);
+  assert.ok(visitorMails[0].message.text.startsWith('Hi Sara'));
 
   // A visitor without (or with a malformed) email: no Reply-To, and the email says to call instead.
   const noEmail = await GymInquiry.create({ gym: gymId, name: 'Ali', phone: '0300-0000004', email: 'bad address@x', message: 'hi' });
@@ -342,8 +350,9 @@ test('on serverless hosting (VERCEL set) the email alert is sent before the visi
       body: { name: 'Serverless Visitor', email: 'visitor@example.test', message: 'Do you have evening classes?' },
     });
     assert.equal(sent.status, 201);
-    // No waiting: by the time the reply arrived the alert had already been sent and recorded.
-    assert.equal(mails.length, 1);
+    // No waiting: by the time the reply arrived the alert and the visitor's answer were sent.
+    assert.equal(mails.filter((m) => m.to === 'owner@example.test').length, 1);
+    assert.equal(mails.filter((m) => m.to === 'visitor@example.test').length, 1);
     assert.equal((await GymInquiry.findById(sent.data.inquiry._id)).emailAlert.status, 'sent');
     assert.equal(await Notification.countDocuments({ gym: gymId, type: 'inquiry' }), 1);
   } finally {

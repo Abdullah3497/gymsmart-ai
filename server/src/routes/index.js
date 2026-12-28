@@ -86,6 +86,7 @@ router.patch('/plans/:id', requireAuth, requireWorkspaceUser, requirePermission(
 router.get('/members', requireAuth, requireWorkspaceUser, requirePermission('members'), members.listMembers);
 router.post('/members', requireAuth, requireWorkspaceUser, requirePermission('members'), members.createMember);
 router.get('/members/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), members.getMember);
+router.get('/members/:id/messages', requireAuth, requireWorkspaceUser, requirePermission('members'), members.getMemberMessages);
 router.patch('/members/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), members.updateMember);
 router.post('/members/:id/portal-access', requireAuth, requireWorkspaceUser, requirePermission('members'), members.setPortalAccess);
 router.post('/members/:id/archive', requireAuth, requireWorkspaceUser, requirePermission('members'), members.archiveMember);
@@ -99,6 +100,8 @@ router.get('/members/:id/eligibility', requireAuth, requireWorkspaceUser, requir
 router.get('/inquiries', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.listInquiries);
 router.patch('/inquiries/:id', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.updateInquiryStatus);
 router.post('/inquiries/:id/convert', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.convertInquiry);
+router.get('/inquiries/:id/messages', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.getInquiryThread);
+router.post('/inquiries/:id/reply', requireAuth, requireWorkspaceUser, requirePermission('members'), pub.replyInquiry);
 
 router.post('/attendance/check-in', requireAuth, requireWorkspaceUser, requirePermission('attendance'), attendance.checkIn);
 router.post('/attendance/:id/check-out', requireAuth, requireWorkspaceUser, requirePermission('attendance'), attendance.checkOut);

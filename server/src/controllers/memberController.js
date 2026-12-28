@@ -12,9 +12,12 @@ import {
   Payment,
   Attendance,
   FollowUp,
+  GymInquiry,
   OutboundMessage,
   RenewalRequest,
 } from '../models/index.js';
+import { moveLeadChatToMember } from '../services/chatwoot.js';
+import { normalizePakistaniWhatsAppNumber } from '../services/waha.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex, parsePagination } from '../middleware/validate.js';
@@ -35,6 +38,19 @@ import {
   syncExpiredMemberships,
 } from '../services/membershipService.js';
 import { notify } from '../services/notifications.js';
+import {
+  listCustomerMessages,
+  notifyCustomer,
+  renewalConfirmationMessage,
+  welcomeMessage,
+} from '../services/customerMessages.js';
+
+const GYM_CONTACT_FIELDS = 'name phone whatsappNumber address city openingHours';
+
+// Staff can untick "notify the member" in the form; otherwise members are always told.
+function shouldNotify(body = {}) {
+  return body.notifyMember !== false && body.sendWelcome !== false;
+}
 
 // Complimentary / discount / credit options for a new membership (validated in the service).
 function specialTerms(body = {}) {
@@ -138,7 +154,7 @@ export const getMember = asyncHandler(async (req, res) => {
 
 export const createMember = asyncHandler(async (req, res) => {
   const populated = await createMemberFromInput(req, req.body || {});
-  res.status(201).json(populated);
+  res.status(201).json({ ...populated.toJSON(), welcome: populated.$locals.welcome || null });
 });
 
 /** Create a member (and optionally their first membership) for the signed-in workspace user. */
@@ -192,8 +208,9 @@ export async function createMemberFromInput(req, body) {
     portalPasswordHash: portalPassword ? await bcrypt.hash(String(portalPassword), 10) : '',
   });
 
+  let first = null;
   if (planId) {
-    await createMembershipForMember({
+    first = await createMembershipForMember({
       gymId: req.gymId,
       member,
       planId,
@@ -211,7 +228,42 @@ export async function createMemberFromInput(req, body) {
     memberCode,
   });
 
-  return Member.findById(member._id).populate('currentPlan');
+  // Open inquiries / WhatsApp leads with this phone now belong to the member (chat history moves too).
+  // The inquiry being converted is 'converting' and is handled by convertInquiry itself.
+  const chatId = normalizePakistaniWhatsAppNumber(String(phone));
+  if (chatId) {
+    const leads = await GymInquiry.find({
+      gym: req.gymId,
+      whatsappChatId: chatId,
+      status: { $nin: ['converted', 'converting'] },
+    }).select('_id');
+    for (const lead of leads) {
+      await moveLeadChatToMember({ gymId: req.gymId, inquiryId: lead._id, memberId: member._id });
+      await GymInquiry.updateOne({ _id: lead._id, gym: req.gymId }, { $set: { status: 'converted', convertedMember: member._id } });
+    }
+  }
+
+  // Tell the new member they have joined (WhatsApp from the gym computer, email straight away).
+  let welcome = null;
+  if (shouldNotify(body)) {
+    const gymInfo = await Gym.findById(req.gymId).select(GYM_CONTACT_FIELDS).lean();
+    const { subject, text } = welcomeMessage({ gym: gymInfo, member, membership: first?.membership, plan: first?.plan });
+    welcome = await notifyCustomer({
+      gymId: req.gymId,
+      kind: 'welcome',
+      memberId: member._id,
+      email: member.email,
+      phone: member.phone,
+      subject,
+      text,
+      userId: req.user._id,
+      dedupeKey: `welcome:${member._id}`,
+    });
+  }
+
+  const created = await Member.findById(member._id).populate('currentPlan');
+  if (welcome) created.$locals.welcome = welcome;
+  return created;
 }
 
 export const updateMember = asyncHandler(async (req, res) => {
@@ -343,7 +395,23 @@ export const renewMember = asyncHandler(async (req, res) => {
     discountPkr: result.membership.discountPkr || undefined,
     onCredit: result.membership.activatedOnCredit || undefined,
   });
-  res.json({ member, ...result });
+  let notification = null;
+  if (shouldNotify(req.body)) {
+    const gymInfo = await Gym.findById(req.gymId).select(GYM_CONTACT_FIELDS).lean();
+    const { subject, text } = renewalConfirmationMessage({ gym: gymInfo, member, membership: result.membership, plan: result.plan });
+    notification = await notifyCustomer({
+      gymId: req.gymId,
+      kind: 'renewal_confirmation',
+      memberId: member._id,
+      email: member.email,
+      phone: member.phone,
+      subject,
+      text,
+      userId: req.user._id,
+      dedupeKey: `renewal_confirmation:${result.membership._id}`,
+    });
+  }
+  res.json({ member, ...result, notification });
 });
 
 export const setPortalAccess = asyncHandler(async (req, res) => {
@@ -437,4 +505,11 @@ export const memberEligibility = asyncHandler(async (req, res) => {
   if (!member) throw new AppError('Member not found', 404);
   const result = await checkInEligibility(req.gymId, member);
   res.json({ allowed: result.allowed, status: result.status, message: result.message || '', warnings: result.warnings || [] });
+});
+
+/** Notifications sent to this member (welcome, receipts, renewal confirmations), newest last. */
+export const getMemberMessages = asyncHandler(async (req, res) => {
+  const member = await Member.findOne({ _id: req.params.id, gym: req.gymId }).select('_id');
+  if (!member) throw new AppError('Member not found', 404);
+  res.json(await listCustomerMessages({ gymId: req.gymId, memberId: member._id }));
 });

@@ -1,0 +1,55 @@
+import mongoose from 'mongoose';
+
+export const CUSTOMER_MESSAGE_KINDS = [
+  'inquiry_ack', // automatic answer to a public-page inquiry
+  'inquiry_reply', // staff reply typed on the Inquiries page
+  'welcome', // new member (added directly or converted from an inquiry)
+  'payment_receipt',
+  'renewal_confirmation',
+  'renewal_request_approved',
+  'renewal_request_rejected',
+];
+
+/**
+ * One notification sent to a member or an inquiry's visitor, on one channel. Emails are sent at
+ * once (from the hosted copy too); WhatsApp messages are queued here and delivered by the gym
+ * computer's worker, which is the only copy that can reach WAHA. `dedupeKey` makes each automatic
+ * notification happen once (e.g. one welcome per member per channel).
+ */
+const customerMessageSchema = new mongoose.Schema(
+  {
+    gym: { type: mongoose.Schema.Types.ObjectId, ref: 'Gym', required: true, index: true },
+    member: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', default: null, index: true },
+    inquiry: { type: mongoose.Schema.Types.ObjectId, ref: 'GymInquiry', default: null, index: true },
+    kind: { type: String, enum: CUSTOMER_MESSAGE_KINDS, required: true },
+    channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    recipient: { type: String, required: true, maxlength: 160 },
+    subject: { type: String, default: '', maxlength: 200 },
+    text: { type: String, required: true, maxlength: 4000 },
+    html: { type: String, default: '' },
+    // Who wrote the text: the AI, a fixed template, or a staff member.
+    author: { type: String, enum: ['ai', 'template', 'staff'], default: 'template' },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    status: {
+      type: String,
+      enum: ['queued', 'sending', 'sent', 'failed', 'skipped'],
+      default: 'queued',
+      index: true,
+    },
+    attemptCount: { type: Number, default: 0 },
+    nextAttemptAt: { type: Date, default: null },
+    sendingAt: { type: Date, default: null },
+    sentAt: { type: Date, default: null },
+    lastError: { type: String, default: '', maxlength: 120 },
+    providerMessageId: { type: String, default: '', maxlength: 256 },
+    dedupeKey: { type: String, default: undefined },
+  },
+  { timestamps: true }
+);
+
+customerMessageSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
+customerMessageSchema.index({ channel: 1, status: 1, nextAttemptAt: 1 });
+customerMessageSchema.index({ gym: 1, inquiry: 1, createdAt: 1 });
+customerMessageSchema.index({ gym: 1, member: 1, createdAt: -1 });
+
+export const CustomerMessage = mongoose.model('CustomerMessage', customerMessageSchema);

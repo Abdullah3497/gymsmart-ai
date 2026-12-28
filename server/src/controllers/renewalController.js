@@ -9,6 +9,25 @@ import { buildMembershipBalances, PAYMENT_METHODS } from '../services/paymentLed
 import { gymDateKey, startOfGymDay } from '../utils/dates.js';
 import { runDailyJobsForGym } from '../services/dailyJobs.js';
 import { backgroundWorkersEnabled } from '../config/env.js';
+import { notifyCustomer, renewalRequestMessage } from '../services/customerMessages.js';
+
+// Tell the member the outcome of the renewal request they sent from the portal. Never throws.
+async function notifyRenewalRequest({ req, request, member, approved, membership, plan }) {
+  if (req.body?.notifyMember === false || !member) return null;
+  const gym = await Gym.findById(req.gymId).select('name phone whatsappNumber address city openingHours').lean();
+  const { subject, text } = renewalRequestMessage({ gym, member, approved, membership, plan, notes: request.reviewNotes });
+  return notifyCustomer({
+    gymId: req.gymId,
+    kind: approved ? 'renewal_request_approved' : 'renewal_request_rejected',
+    memberId: member._id,
+    email: member.email,
+    phone: member.phone,
+    subject,
+    text,
+    userId: req.user._id,
+    dedupeKey: `renewal_request:${request._id}`,
+  });
+}
 import { approveFollowUp as approveFollowUpRecord, rejectFollowUp as rejectFollowUpRecord, transitionOutboundMessage } from '../services/renewalDispatch.js';
 
 export const renewalDashboard = asyncHandler(async (req, res) => {
@@ -308,11 +327,12 @@ export const approveRenewalRequest = asyncHandler(async (req, res) => {
   await logActivity(req.gymId, req.user._id, 'Approved member renewal request', 'RenewalRequest', request._id, {
     member: member.fullName,
   });
+  const notification = await notifyRenewalRequest({ req, request, member, approved: true, membership: result.membership, plan: result.plan });
 
   const populated = await RenewalRequest.findById(request._id)
     .populate('member', 'fullName memberCode phone')
     .populate('plan', 'name durationDays pricePkr');
-  res.json({ request: populated, membership: result.membership, payment: result.payment });
+  res.json({ request: populated, membership: result.membership, payment: result.payment, notification });
 });
 
 export const rejectRenewalRequest = asyncHandler(async (req, res) => {
@@ -329,6 +349,8 @@ export const rejectRenewalRequest = asyncHandler(async (req, res) => {
   await request.save();
 
   await logActivity(req.gymId, req.user._id, 'Rejected member renewal request', 'RenewalRequest', request._id);
+  const member = await Member.findOne({ _id: request.member, gym: req.gymId }).select('fullName phone email').lean();
+  await notifyRenewalRequest({ req, request, member, approved: false });
   const populated = await RenewalRequest.findById(request._id)
     .populate('member', 'fullName memberCode phone')
     .populate('plan', 'name durationDays pricePkr');

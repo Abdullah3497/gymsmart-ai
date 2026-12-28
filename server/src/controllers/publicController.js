@@ -8,6 +8,8 @@ import { logActivity } from '../services/activity.js';
 import { generateText, isGeminiConfigured, geminiUnavailableMessage } from '../services/gemini.js';
 import { publicGallery } from './galleryController.js';
 import { alertNewInquiry } from '../services/inquiryAlerts.js';
+import { autoRespondToInquiry, inquiryChatId, inquiryThread, replyToInquiry } from '../services/inquiryResponder.js';
+import { moveLeadChatToMember } from '../services/chatwoot.js';
 import { cleanEmailAddress } from '../services/mailer.js';
 
 const PUBLIC_GYM_SELECT =
@@ -210,12 +212,17 @@ export const submitInquiry = asyncHandler(async (req, res) => {
     interestedPlan: planId,
     message: cleanMessage,
     status: 'new',
+    source: 'web',
+    whatsappChatId: inquiryChatId(cleanPhone),
   });
 
   // Serverless hosting (Vercel) may freeze the function as soon as it responds, so alert first there.
   // Elsewhere alert after responding, so the visitor never waits on WhatsApp. It never throws.
   const serverless = Boolean(process.env.VERCEL);
-  if (serverless) await alertNewInquiry({ gymId: gym._id, inquiry });
+  // The visitor also gets an automatic answer (email now; WhatsApp from the gym computer).
+  if (serverless) {
+    await Promise.all([alertNewInquiry({ gymId: gym._id, inquiry }), autoRespondToInquiry({ gymId: gym._id, inquiry })]);
+  }
   res.status(201).json({
     ok: true,
     inquiry: {
@@ -225,7 +232,10 @@ export const submitInquiry = asyncHandler(async (req, res) => {
       createdAt: inquiry.createdAt,
     },
   });
-  if (!serverless) alertNewInquiry({ gymId: gym._id, inquiry });
+  if (!serverless) {
+    alertNewInquiry({ gymId: gym._id, inquiry });
+    autoRespondToInquiry({ gymId: gym._id, inquiry });
+  }
 });
 
 export const listInquiries = asyncHandler(async (req, res) => {
@@ -306,9 +316,30 @@ export const convertInquiry = asyncHandler(async (req, res) => {
     { $set: { status: 'converted', convertedMember: member._id } },
     { returnDocument: 'after' }
   );
+  // A WhatsApp lead's chat history (and its Chatwoot conversation) now belongs to the new member.
+  await moveLeadChatToMember({ gymId: req.gymId, inquiryId: inquiry._id, memberId: member._id });
   await logActivity(req.gymId, req.user._id, 'Converted inquiry to member', 'GymInquiry', inquiry._id, {
     member: member.fullName,
     memberCode: member.memberCode,
   });
-  res.status(201).json({ inquiry: updated, member });
+  res.status(201).json({ inquiry: updated, member, welcome: member.$locals.welcome || null });
+});
+
+/** Staff reply to an inquiry, sent to the visitor by email and/or WhatsApp. */
+export const replyInquiry = asyncHandler(async (req, res) => {
+  const result = await replyToInquiry({
+    gymId: req.gymId,
+    inquiryId: req.params.id,
+    text: req.body?.message,
+    channels: req.body?.channels,
+    user: req.user,
+  });
+  await logActivity(req.gymId, req.user._id, 'Replied to inquiry', 'GymInquiry', req.params.id, result);
+  const thread = await inquiryThread({ gymId: req.gymId, inquiryId: req.params.id });
+  res.status(201).json({ result, ...thread });
+});
+
+/** An inquiry's conversation: the visitor's messages, automatic answers and staff replies. */
+export const getInquiryThread = asyncHandler(async (req, res) => {
+  res.json(await inquiryThread({ gymId: req.gymId, inquiryId: req.params.id }));
 });

@@ -11,6 +11,7 @@ import {
   voidPayment,
 } from '../services/paymentLedger.js';
 import { notify } from '../services/notifications.js';
+import { notifyCustomer, paymentReceiptMessage } from '../services/customerMessages.js';
 import { endOfMonth, startOfMonth } from '../utils/dates.js';
 
 const CURRENT_STATUSES = ['paid', 'partial'];
@@ -130,17 +131,40 @@ export const createPayment = asyncHandler(async (req, res) => {
     { path: 'plan', select: 'name' },
     { path: 'membership', select: 'pricePkr startDate endDate' },
   ]);
+  let receipt = null;
   if (!result.duplicate) {
     await logActivity(req.gymId, req.user._id, 'Recorded payment', 'Payment', payment._id, {
       member: payment.member?.fullName,
       paid: payment.amountPaid,
     });
+    // Send the member their receipt (staff can untick "notify the member").
+    if (req.body.notifyMember !== false) {
+      const [gymInfo, member] = await Promise.all([
+        Gym.findById(req.gymId).select('name').lean(),
+        Member.findOne({ _id: payment.member?._id || payment.member, gym: req.gymId }).select('fullName phone email').lean(),
+      ]);
+      if (member) {
+        const { subject, text } = paymentReceiptMessage({ gym: gymInfo, member, payment, plan: payment.plan, balance: result.balance });
+        receipt = await notifyCustomer({
+          gymId: req.gymId,
+          kind: 'payment_receipt',
+          memberId: member._id,
+          email: member.email,
+          phone: member.phone,
+          subject,
+          text,
+          userId: req.user._id,
+          dedupeKey: `payment_receipt:${payment._id}`,
+        });
+      }
+    }
   }
   res.status(result.duplicate ? 200 : 201).json({
     ...payment.toObject(),
     balance: result.balance,
     duplicate: result.duplicate,
     membershipStatus: result.membershipStatus,
+    receipt,
   });
 });
 

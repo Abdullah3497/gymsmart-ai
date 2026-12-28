@@ -8,6 +8,7 @@ import {
   ChatwootWebhookReceipt,
   FollowUp,
   Gym,
+  GymInquiry,
   Member,
   MembershipPlan,
   OutboundMessage,
@@ -165,6 +166,50 @@ function contactPhone(value) {
   return /^923\d{9}$/.test(digits) ? `+${digits}` : '';
 }
 
+/**
+ * Who a WhatsApp conversation belongs to: a member, or a WhatsApp lead (a non-member who messaged
+ * the gym, stored as a GymInquiry). Chatwoot records keep the id in their `member` field for both;
+ * when a lead becomes a member, moveLeadChatToMember re-points them. Returns a member document, or
+ * a member-like object for a lead (isLead: true), or null.
+ */
+export async function findChatSubject(gymId, id, { withPlan = false } = {}) {
+  if (!id) return null;
+  const query = Member.findOne({ _id: id, gym: gymId });
+  const member = await (withPlan ? query.populate('currentPlan', 'name') : query);
+  if (member) return member;
+  const lead = await GymInquiry.findOne({ _id: id, gym: gymId, status: { $ne: 'converted' } }).lean();
+  if (!lead) return null;
+  return {
+    _id: lead._id,
+    isLead: true,
+    fullName: lead.name,
+    phone: lead.phone || (lead.whatsappChatId || '').replace(/@c\.us$/, ''),
+    email: lead.email || '',
+    membershipStatus: 'lead',
+    currentPlan: null,
+    membershipExpiryDate: null,
+    paymentStatus: '',
+  };
+}
+
+/** A lead became a member: their WhatsApp chat history and Chatwoot conversation move with them. */
+export async function moveLeadChatToMember({ gymId, inquiryId, memberId }) {
+  const filter = { gym: gymId, member: inquiryId };
+  const update = { $set: { member: memberId } };
+  try {
+    // The member is new, so they have no Chatwoot contact mapping of their own yet.
+    const hasOwn = await ChatwootContact.exists({ gym: gymId, member: memberId });
+    await Promise.all([
+      hasOwn ? ChatwootContact.deleteMany(filter) : ChatwootContact.updateMany(filter, update),
+      ChatwootConversation.updateMany(filter, update),
+      ChatwootMessage.updateMany(filter, update),
+      ChatwootInboundSyncJob.updateMany(filter, update),
+    ]);
+  } catch (error) {
+    logEvent('error', 'chatwoot_lead_move_failed', { gymId: String(gymId), errorCode: error?.code || error?.message || 'error' });
+  }
+}
+
 function contactIdentifier(gymId, memberId) {
   return `gymsmart:${gymId.toString()}:${memberId.toString()}`;
 }
@@ -308,18 +353,18 @@ export async function syncMemberContact({ gymId, memberId, fetchImpl = fetch }) 
   const config = await getApiConfig(gymId);
   if (!config) throw new AppError('Chatwoot is not configured', 503);
 
-  const member = await Member.findOne({ _id: memberId, gym: gymId });
+  const member = await findChatSubject(gymId, memberId);
   if (!member) throw new AppError('Member not found', 404);
 
   const { mapping, leaseId } = await claimContactMapping({ gymId, memberId, config });
   const identifier = contactIdentifier(gymId, memberId);
   const payload = {
-    name: member.fullName,
+    name: member.isLead ? `${member.fullName} (WhatsApp lead)` : member.fullName,
     identifier,
     inbox_id: Number(config.inboxId),
     custom_attributes: {
       gymSmartGymId: gymId.toString(),
-      gymSmartMemberId: memberId.toString(),
+      ...(member.isLead ? { gymSmartLeadId: memberId.toString(), gymSmartType: 'lead' } : { gymSmartMemberId: memberId.toString(), gymSmartType: 'member' }),
     },
     ...(member.email ? { email: member.email } : {}),
     ...(contactPhone(member.phone) ? { phone_number: contactPhone(member.phone) } : {}),
@@ -876,7 +921,7 @@ export async function processChatwootWebhook(req) {
       contactId,
     });
     if (!mapping) return { ok: true, ignored: true };
-    const member = await Member.findOne({ _id: mapping.member, gym: mapping.gym });
+    const member = await findChatSubject(mapping.gym, mapping.member);
     if (!member) return { ok: true, ignored: true };
 
     const conversationStatus =
@@ -1156,7 +1201,7 @@ export async function maybeAutoReply({ gymId, memberId, messages, fetchImpl = fe
   const conversationId = String(latest.conversationId || '');
   if (!/^\d+$/.test(conversationId)) return 'waiting';
 
-  const member = await Member.findOne({ _id: memberId, gym: gymId }).populate('currentPlan', 'name');
+  const member = await findChatSubject(gymId, memberId, { withPlan: true });
   if (!member || member.membershipStatus === 'archived') {
     return markAutoReply(ids, gymId, 'skipped', 'member_unavailable');
   }
@@ -1507,7 +1552,7 @@ async function processInboundJob(candidate, { config, fetchImpl, now }) {
         providerMessageId: claimed.providerMessageId,
         direction: 'incoming',
       }),
-      Member.findOne({ _id: claimed.member, gym: claimed.gym }),
+      findChatSubject(claimed.gym, claimed.member),
     ]);
     if (!localMessage || !member) {
       throw new ChatwootServiceError('chatwoot_inbound_mapping_missing', { statusCode: 404 });

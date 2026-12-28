@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarClock, Mail, Phone, UserPlus } from 'lucide-react';
+import { CalendarClock, Globe, Mail, MessageCircle, MessagesSquare, Phone, Send, UserPlus } from 'lucide-react';
+import MessageHistory from '../components/MessageHistory.jsx';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -24,6 +25,12 @@ import {
 } from '../components/ui.jsx';
 
 const todayKey = () => gymToday();
+
+// A WhatsApp lead's first message is already shown as the inquiry text above the conversation.
+function withoutFirstMessage({ inquiry, messages }) {
+  const first = messages.findIndex((m) => m.kind === 'whatsapp_chat' && m.direction === 'incoming' && m.text === inquiry.message);
+  return first === -1 ? messages : messages.filter((_, i) => i !== first);
+}
 const dayKeyOf = (d) => (d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(d)) : '');
 
 export default function Inquiries() {
@@ -37,6 +44,7 @@ export default function Inquiries() {
   const [converting, setConverting] = useState(null);
   const [plans, setPlans] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [thread, setThread] = useState(null); // { inquiry, messages, loading, reply, channels }
   const paymentMethods = gym?.paymentMethods?.length ? gym.paymentMethods : ['cash', 'bank_transfer', 'jazzcash', 'easypaisa'];
 
   const load = useCallback(async () => {
@@ -62,6 +70,18 @@ export default function Inquiries() {
 
   const replace = (data) => setItems((cur) => cur.map((x) => (x._id === data._id ? { ...x, ...data, interestedPlan: x.interestedPlan } : x)));
 
+  const openThread = async (inq) => {
+    const channels = { email: Boolean(inq.email), whatsapp: Boolean(inq.phone) };
+    setThread({ inquiry: inq, messages: [], loading: true, reply: '', channels });
+    try {
+      const { data } = await api.get(`/inquiries/${inq._id}/messages`);
+      setThread((cur) => (cur && cur.inquiry._id === inq._id ? { ...cur, messages: data.messages, loading: false } : cur));
+    } catch (err) {
+      setThread(null);
+      toast.error(err.response?.data?.message || 'Could not load the conversation');
+    }
+  };
+
   const today = todayKey();
   const due = items.filter((i) => !['converted', 'closed'].includes(i.status) && i.followUpDate && dayKeyOf(i.followUpDate) <= today);
 
@@ -69,7 +89,7 @@ export default function Inquiries() {
     <div>
       <PageHeader
         title="Leads & inquiries"
-        subtitle="People who contacted you from your public gym page. Track follow-ups and convert them into members."
+        subtitle="People who contacted you from your public gym page or messaged your WhatsApp. They get an automatic answer; reply, follow up and convert them into members."
         actions={
           <Select id="inq-filter" aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="all">All statuses</option>
@@ -105,6 +125,15 @@ export default function Inquiries() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold">{inq.name}</h3>
                       <StatusBadge status={inq.status} />
+                      <Badge tone={inq.source === 'whatsapp' ? 'green' : 'slate'}>
+                        <span className="inline-flex items-center gap-1">
+                          {inq.source === 'whatsapp' ? <MessageCircle size={12} aria-hidden="true" /> : <Globe size={12} aria-hidden="true" />}
+                          {inq.source === 'whatsapp' ? 'WhatsApp lead' : 'Website'}
+                        </span>
+                      </Badge>
+                      {inq.autoResponse?.status === 'sent' && (
+                        <Badge tone="teal">Auto-answered{inq.autoResponse.author === 'ai' ? ' by AI' : ''}</Badge>
+                      )}
                       {inq.followUpDate && !['converted', 'closed'].includes(inq.status) && (
                         <Badge tone={overdue ? 'red' : 'slate'}>Follow up {formatDate(inq.followUpDate)}</Badge>
                       )}
@@ -139,16 +168,21 @@ export default function Inquiries() {
                     )}
                     <p className="mt-2 text-xs text-slate-400">Received {new Date(inq.createdAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}</p>
                   </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="secondary" onClick={() => openThread(inq)}>
+                      <MessagesSquare size={16} /> Conversation & reply
+                    </Button>
                   {inq.status !== 'converted' && (
-                    <div className="flex flex-wrap gap-2">
+                    <>
                       <Button variant="secondary" onClick={() => setEditing({ ...inq, followUpDate: dayKeyOf(inq.followUpDate) })}>
                         Update
                       </Button>
-                      <Button onClick={() => setConverting({ inquiry: inq, phone: inq.phone || '', planId: inq.interestedPlan?._id || plans[0]?._id || '', amountPaid: 0, method: paymentMethods[0] })}>
+                      <Button onClick={() => setConverting({ inquiry: inq, phone: inq.phone || '', planId: inq.interestedPlan?._id || plans[0]?._id || '', amountPaid: 0, method: paymentMethods[0], sendWelcome: true })}>
                         <UserPlus size={16} /> Convert to member
                       </Button>
-                    </div>
+                    </>
                   )}
+                  </div>
                 </div>
               </Card>
             );
@@ -208,10 +242,14 @@ export default function Inquiries() {
                   planId: converting.planId || undefined,
                   amountPaid: Number(converting.amountPaid || 0),
                   method: converting.method,
+                  sendWelcome: converting.sendWelcome,
                 });
                 setItems((cur) => cur.map((x) => (x._id === converting.inquiry._id ? { ...x, status: 'converted', convertedMember: data.member } : x)));
                 setConverting(null);
-                toast.success(`${data.member.fullName} added as ${data.member.memberCode} (${statusLabel(data.member.membershipStatus)})`);
+                const told = data.welcome && ['sent', 'queued'].some((s) => [data.welcome.email, data.welcome.whatsapp].includes(s));
+                toast.success(
+                  `${data.member.fullName} added as ${data.member.memberCode} (${statusLabel(data.member.membershipStatus)})${told ? ' · welcome message sent' : ''}`
+                );
               } catch (err) {
                 toast.error(err.response?.data?.message || 'Could not convert this lead');
               } finally {
@@ -253,10 +291,95 @@ export default function Inquiries() {
                 <p className="text-xs text-slate-500">With no payment the membership waits as "Awaiting payment" until paid.</p>
               </>
             )}
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" checked={converting.sendWelcome} onChange={(e) => setConverting({ ...converting, sendWelcome: e.target.checked })} />
+              Send a welcome message (WhatsApp and email) with their member code and plan
+            </label>
             <Button className="w-full" disabled={busy}>
               Create member
             </Button>
           </form>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(thread)} wide title={thread ? `Conversation with ${thread.inquiry.name}` : ''} onClose={() => setThread(null)}>
+        {thread && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
+              <p className="mb-1 text-xs text-slate-500">
+                {thread.inquiry.source === 'whatsapp' ? 'First WhatsApp message' : 'Inquiry from the website'} ·{' '}
+                {new Date(thread.inquiry.createdAt).toLocaleString('en-PK', { timeZone: 'Asia/Karachi' })}
+              </p>
+              <p className="whitespace-pre-wrap">{thread.inquiry.message}</p>
+            </div>
+            {thread.loading ? (
+              <LoadingState rows={2} />
+            ) : (
+              <div className="max-h-80 overflow-y-auto pr-1">
+                <MessageHistory messages={withoutFirstMessage(thread)} empty="No messages sent yet." />
+              </div>
+            )}
+            <form
+              className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-700"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const channels = Object.entries(thread.channels).filter(([, on]) => on).map(([c]) => c);
+                if (!channels.length) return toast.error('Choose email or WhatsApp');
+                setBusy(true);
+                try {
+                  const { data } = await api.post(`/inquiries/${thread.inquiry._id}/reply`, { message: thread.reply, channels });
+                  setThread((cur) => ({ ...cur, messages: data.messages, reply: '' }));
+                  replace(data.inquiry);
+                  const parts = [];
+                  if (data.result.email === 'sent') parts.push('email sent');
+                  if (data.result.whatsapp === 'queued') parts.push('WhatsApp on its way');
+                  if (data.result.email === 'failed') parts.push('email failed');
+                  toast.success(`Reply ${parts.join(' · ') || 'saved'}`);
+                } catch (err) {
+                  toast.error(err.response?.data?.message || 'Could not send the reply');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Textarea
+                id="inq-reply"
+                label={`Reply to ${thread.inquiry.name}`}
+                maxLength={2000}
+                rows={4}
+                placeholder="Type your answer…"
+                value={thread.reply}
+                onChange={(e) => setThread({ ...thread, reply: e.target.value })}
+                required
+              />
+              <div className="flex flex-wrap items-center gap-4 text-sm">
+                <label className={`flex items-center gap-2 ${thread.inquiry.email ? '' : 'opacity-50'}`}>
+                  <input
+                    type="checkbox"
+                    disabled={!thread.inquiry.email}
+                    checked={thread.channels.email}
+                    onChange={(e) => setThread({ ...thread, channels: { ...thread.channels, email: e.target.checked } })}
+                  />
+                  Email {thread.inquiry.email ? `(${thread.inquiry.email})` : '(none given)'}
+                </label>
+                <label className={`flex items-center gap-2 ${thread.inquiry.phone ? '' : 'opacity-50'}`}>
+                  <input
+                    type="checkbox"
+                    disabled={!thread.inquiry.phone}
+                    checked={thread.channels.whatsapp}
+                    onChange={(e) => setThread({ ...thread, channels: { ...thread.channels, whatsapp: e.target.checked } })}
+                  />
+                  WhatsApp {thread.inquiry.phone ? `(${thread.inquiry.phone})` : '(none given)'}
+                </label>
+              </div>
+              <Button className="w-full" disabled={busy || !thread.reply.trim()}>
+                <Send size={16} /> Send reply
+              </Button>
+              <p className="text-xs text-slate-500">
+                WhatsApp messages are sent by the gym computer; emails are sent straight away. Chats with WhatsApp leads also appear in Chatwoot.
+              </p>
+            </form>
+          </div>
         )}
       </Modal>
     </div>

@@ -86,6 +86,21 @@ Renewal dashboard expiry candidates and new draft generation exclude archived me
 
 Workspace inquiry management (`members` permission): `GET /inquiries`, `PATCH /inquiries/:id`.
 
+The visitor gets an automatic answer as soon as the inquiry is saved: written by Gemini from the gym's
+public facts (a fixed template when AI is unavailable), sent by email straight away and on WhatsApp by
+the gym computer. `GET /inquiries/:id/messages` returns the conversation (automatic answer, staff
+replies, and a WhatsApp lead's chat); `POST /inquiries/:id/reply` with `message` and optional
+`channels` (`["email","whatsapp"]`) sends a staff reply and marks a new inquiry as contacted.
+
+WhatsApp leads: a non-member who messages the gym's WhatsApp is saved as an inquiry with
+`source: "whatsapp"`, alerts the owner, reaches Chatwoot as its own conversation and gets the AI
+auto-reply. Converting the inquiry (or adding a member with the same phone) moves the chat to the member.
+
+Member notifications: adding a member (`POST /members`, `POST /inquiries/:id/convert`) sends a welcome
+message; `POST /payments` sends a receipt; `POST /members/:id/renew` sends a renewal confirmation;
+approving or rejecting a portal renewal request tells the member. Send `notifyMember: false` (or
+`sendWelcome: false`) to skip. `GET /members/:id/messages` lists what was sent and its status.
+
 ## Member Portal (`role === "member"` JWT)
 
 | Method | Path | Purpose |

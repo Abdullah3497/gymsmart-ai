@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { AlertTriangle, CheckCircle2, PauseCircle, Snowflake } from 'lucide-react';
 import MemberTrainerCard from '../components/MemberTrainerCard.jsx';
+import MessageHistory from '../components/MessageHistory.jsx';
 import {
   BackLink,
   Badge,
@@ -53,6 +54,7 @@ export default function MemberDetail() {
   const [plans, setPlans] = useState([]);
   const [chatwootMessages, setChatwootMessages] = useState([]);
   const [chatwootSyncing, setChatwootSyncing] = useState(false);
+  const [notices, setNotices] = useState([]);
   const [edit, setEdit] = useState(false);
   const [renew, setRenew] = useState(false);
   const [archive, setArchive] = useState(false);
@@ -87,6 +89,10 @@ export default function MemberDetail() {
       .get(`/members/${id}/eligibility`)
       .then((r) => setEligibility(r.data))
       .catch(() => setEligibility(null));
+    api
+      .get(`/members/${id}/messages`)
+      .then((r) => setNotices(r.data))
+      .catch(() => setNotices([]));
     try {
       const { data: messageList } = await api.get(`/integrations/chatwoot/members/${id}/messages`, {
         params: { limit: 30 },
@@ -389,6 +395,13 @@ export default function MemberDetail() {
           </ul>
         </Card>
         <MemberTrainerCard member={member} />
+        <Card className="p-5 lg:col-span-3">
+          <h3 className="font-semibold">Notifications sent to this member</h3>
+          <p className="mb-4 mt-1 text-sm text-slate-500">
+            Welcome message, payment receipts and renewal confirmations, by WhatsApp and email.
+          </p>
+          <MessageHistory messages={notices} empty="No notifications sent yet." />
+        </Card>
         <Card className="p-5 lg:col-span-3">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>

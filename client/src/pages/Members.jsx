@@ -30,6 +30,7 @@ const emptyForm = {
   method: 'cash',
   photoUrl: '',
   portalPassword: '',
+  notifyMember: true,
 };
 
 export default function Members() {
@@ -66,8 +67,9 @@ export default function Members() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post('/members', { ...form, amountPaid: Number(form.amountPaid) });
-      toast.success('Member added');
+      const { data } = await api.post('/members', { ...form, amountPaid: Number(form.amountPaid) });
+      const told = data.welcome && ['sent', 'queued'].some((s) => [data.welcome.email, data.welcome.whatsapp].includes(s));
+      toast.success(told ? 'Member added · welcome message sent' : 'Member added');
       setOpen(false);
       setForm(emptyForm);
       load();
@@ -206,6 +208,10 @@ export default function Members() {
             </p>
           </div>
           <div className="sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" checked={form.notifyMember} onChange={(e) => setForm({ ...form, notifyMember: e.target.checked })} />
+              Send a welcome message (WhatsApp and email)
+            </label>
             <Button className="w-full" disabled={busy}>
               {busy ? 'Saving…' : 'Save member'}
             </Button>

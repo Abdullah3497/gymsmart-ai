@@ -8,6 +8,17 @@ const gymInquirySchema = new mongoose.Schema(
     phone: { type: String, trim: true, default: '', maxlength: 40 },
     email: { type: String, trim: true, lowercase: true, default: '', maxlength: 160 },
     interestedPlan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan', default: null },
+    // 'web' = public-page form; 'whatsapp' = a non-member who messaged the gym's WhatsApp (a lead).
+    source: { type: String, enum: ['web', 'whatsapp'], default: 'web', index: true },
+    // The phone as a WhatsApp chat ID (923001234567@c.us), used to match later WhatsApp messages.
+    whatsappChatId: { type: String, default: '', index: true },
+    // The automatic answer sent to the visitor (AI-written, or a template when AI is unavailable).
+    autoResponse: {
+      status: { type: String, enum: ['', 'sending', 'sent', 'failed', 'skipped'], default: '' },
+      author: { type: String, enum: ['', 'ai', 'template'], default: '' },
+      at: { type: Date, default: null },
+    },
+    lastContactedAt: { type: Date, default: null },
     message: { type: String, required: true, trim: true, maxlength: 1000 },
     status: {
       type: String,

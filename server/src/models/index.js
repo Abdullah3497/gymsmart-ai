@@ -17,6 +17,7 @@ export { ChatwootInboundSyncJob } from './ChatwootInboundSyncJob.js';
 export { AIConversation } from './AIConversation.js';
 export { ActivityLog } from './ActivityLog.js';
 export { GymInquiry } from './GymInquiry.js';
+export { CustomerMessage, CUSTOMER_MESSAGE_KINDS } from './CustomerMessage.js';
 export { RenewalRequest } from './RenewalRequest.js';
 export { Product } from './Product.js';
 export { PosSale } from './PosSale.js';

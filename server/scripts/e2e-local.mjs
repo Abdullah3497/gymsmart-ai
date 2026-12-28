@@ -75,20 +75,27 @@ const mongoUri = replSet.getUri('gymsmart_e2e');
 await mongoose.connect(mongoUri);
 
 let apiBase = '';
-const wahaCalls = [];
+const wahaCalls = []; // renewal reminders (the n8n -> WAHA chain)
+const notificationCalls = []; // welcome messages, receipts, renewal confirmations (customer-message worker)
+// Texts of the customer notifications, which the worker sends straight to WAHA (not through n8n).
+const NOTIFICATION_TEXT = /^(Welcome to |Hi .+, we received your payment|Hi .+, your .+ membership has been renewed|Hi .+, your renewal request)/;
 const n8nEvents = [];
 
 const wahaServer = await listen(async (req, res) => {
   const raw = await readBody(req);
   if (req.method === 'POST' && req.url === '/api/sendText') {
     const body = JSON.parse(raw);
-    wahaCalls.push({ apiKey: req.headers['x-api-key'], body });
+    const text = String(body.text || '');
+    // Inquiry answers quote the visitor's inquiry ("Your inquiry: ...").
+    const calls = NOTIFICATION_TEXT.test(text) || text.includes('\nYour inquiry: "') ? notificationCalls : wahaCalls;
+    calls.push({ apiKey: req.headers['x-api-key'], body });
     if (req.headers['x-api-key'] !== secrets.wahaKey) {
       res.writeHead(401).end('{}');
       return;
     }
+    const tag = calls === wahaCalls ? 'E2E' : 'NOTE';
     res.writeHead(201, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ id: { _serialized: `true_${body.chatId}_E2E${wahaCalls.length}` } }));
+    res.end(JSON.stringify({ id: { _serialized: `true_${body.chatId}_${tag}${calls.length}` } }));
     return;
   }
   res.writeHead(404).end('{}');
@@ -465,6 +472,12 @@ try {
     assert.equal(dup.data.duplicate, true);
     const m = await api('/integrations/messages', { token: owner });
     assert.equal(m.data.outbound.items[0].status, 'delivered');
+  });
+
+  await check('WhatsApp chain', 'member notifications (welcome, receipts) are delivered through WAHA by the worker', async () => {
+    await waitFor(async () => (notificationCalls.length > 0 ? true : null), { label: 'notification sent' });
+    assert.ok(notificationCalls.every((c) => c.apiKey === secrets.wahaKey && c.body.session === `gymsmart-${gym._id}`));
+    assert.ok(notificationCalls.some((c) => c.body.text.startsWith('Welcome to ')), 'welcome message sent');
   });
 
   await check('WhatsApp chain', 'inbound member WhatsApp message is tenant-mapped, deduplicated and queued for Chatwoot', async () => {

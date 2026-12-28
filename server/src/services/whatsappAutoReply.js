@@ -32,7 +32,7 @@ export function buildAutoReplyPrompt({ gym, plans, member, history, messages }) 
     : '- (no plans listed)';
   const historyLines = history.length
     ? history
-        .map((m) => `${m.direction === 'incoming' ? 'Member' : 'Gym'}: ${clean(m.content, 400)}`)
+        .map((m) => `${m.direction === 'incoming' ? (member.isLead ? 'Customer' : 'Member') : 'Gym'}: ${clean(m.content, 400)}`)
         .join('\n')
     : '(no earlier messages)';
   const firstName = clean(member.fullName, 60).split(' ')[0] || 'there';
@@ -48,17 +48,22 @@ Gym details (public):
 Membership plans:
 ${planLines}
 
-This member (only discuss their own details):
+${member.isLead
+    ? `This person is NOT a member yet: a prospective customer who messaged the gym's WhatsApp.
+- Name on WhatsApp: ${firstName}
+- Help them with plans, prices, timings and facilities, and invite them to visit the gym or join.
+- If they want to join or pay, tell them a staff member will help them shortly (handoff true).`
+    : `This member (only discuss their own details):
 - First name: ${firstName}
 - Membership status: ${member.membershipStatus || 'unknown'}
 - Current plan: ${clean(member.currentPlan?.name, 80) || 'none'}
 - Membership expires: ${pktDate(member.membershipExpiryDate)}
-- Payment status: ${member.paymentStatus || 'unknown'}
+- Payment status: ${member.paymentStatus || 'unknown'}`}
 
 Recent conversation (oldest first):
 ${historyLines}
 
-Member's latest message${messages.length > 1 ? 's (sent one after another; answer them together in one reply)' : ''}:
+${member.isLead ? "Customer's" : "Member's"} latest message${messages.length > 1 ? 's (sent one after another; answer them together in one reply)' : ''}:
 """${messages.map((m) => clean(m, 1000)).join('\n').slice(0, 3000)}"""
 
 Rules:
