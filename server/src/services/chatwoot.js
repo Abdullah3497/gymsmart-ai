@@ -1109,6 +1109,69 @@ async function aiAgentUserId(config, fetchImpl = fetch) {
   return id;
 }
 
+const ONBOARD_MAX_ATTEMPTS = 5;
+
+/**
+ * New members: create their Chatwoot contact and conversation and assign it to the AI agent, so
+ * the AI answers their WhatsApp questions from the start. Only members queued at creation
+ * (chatwootOnboarding.status 'pending') are handled; older members are never added. Runs on the
+ * gym computer. Never throws; returns how many were done.
+ */
+export async function onboardNewMembersInChatwoot({ fetchImpl = fetch, now = new Date(), limit = 20 } = {}) {
+  let done = 0;
+  const due = await Member.find({
+    'chatwootOnboarding.status': 'pending',
+    'chatwootOnboarding.nextAttemptAt': { $lte: now },
+  })
+    .select('_id gym')
+    .limit(limit)
+    .lean();
+  for (const item of due) {
+    const claimed = await Member.findOneAndUpdate(
+      { _id: item._id, 'chatwootOnboarding.status': 'pending', 'chatwootOnboarding.nextAttemptAt': { $lte: now } },
+      { $set: { 'chatwootOnboarding.nextAttemptAt': new Date(now.getTime() + 2 * 60 * 1000) }, $inc: { 'chatwootOnboarding.attempts': 1 } },
+      { returnDocument: 'after' }
+    );
+    if (!claimed) continue;
+    const gymId = claimed.gym;
+    const finish = (fields) =>
+      Member.updateOne({ _id: claimed._id }, { $set: Object.fromEntries(Object.entries(fields).map(([k, v]) => [`chatwootOnboarding.${k}`, v])) });
+    try {
+      const config = await getApiConfig(gymId);
+      if (!config) {
+        await finish({ status: 'failed', lastError: 'chatwoot_not_configured' });
+        continue;
+      }
+      if (claimed.membershipStatus === 'archived') {
+        await finish({ status: 'done', lastError: 'archived' });
+        continue;
+      }
+      const contact = await syncMemberContact({ gymId, memberId: claimed._id, fetchImpl });
+      const conversation = await mapConversation({ config, contact, member: claimed, gymId, fetchImpl });
+      const aiId = await aiAgentUserId(config, fetchImpl);
+      if (aiId) {
+        await chatwootRequest(
+          config,
+          accountPath(config, `/conversations/${encodeURIComponent(conversation.conversationId)}/assignments`),
+          { method: 'POST', body: { assignee_id: Number(aiId) }, fetchImpl }
+        );
+      }
+      await finish({ status: 'done', lastError: '', conversationId: String(conversation.conversationId), assignedToAi: Boolean(aiId) });
+      done += 1;
+    } catch (error) {
+      const code = chatwootErrorCode(error);
+      const attempts = claimed.chatwootOnboarding?.attempts || 1;
+      await finish(
+        attempts >= ONBOARD_MAX_ATTEMPTS
+          ? { status: 'failed', lastError: code }
+          : { status: 'pending', lastError: code, nextAttemptAt: new Date(now.getTime() + attempts * 60 * 1000) }
+      );
+      logEvent('error', 'chatwoot_member_onboard_failed', { gymId: String(gymId), errorCode: code });
+    }
+  }
+  return done;
+}
+
 async function takeOverFromAi({ gymId, conversationId, assigneeId, staffUserId, fetchImpl = fetch }) {
   try {
     if (!assigneeId || !staffUserId) return;

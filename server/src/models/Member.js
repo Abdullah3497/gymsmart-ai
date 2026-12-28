@@ -11,6 +11,16 @@ const memberSchema = new mongoose.Schema(
     photoUrl: { type: String, default: '' },
     currentPlan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan', default: null },
     currentMembership: { type: mongoose.Schema.Types.ObjectId, ref: 'Membership', default: null },
+    // New members get a Chatwoot contact + conversation assigned to the AI agent (done by the gym
+    // computer). Members registered before this existed are never added ('' = not queued).
+    chatwootOnboarding: {
+      status: { type: String, enum: ['', 'pending', 'done', 'failed'], default: '', index: true },
+      attempts: { type: Number, default: 0 },
+      nextAttemptAt: { type: Date, default: null },
+      lastError: { type: String, default: '', maxlength: 120 },
+      conversationId: { type: String, default: '' },
+      assignedToAi: { type: Boolean, default: false },
+    },
     membershipStatus: {
       type: String,
       enum: ['active', 'scheduled', 'expired', 'pending_payment', 'archived'],

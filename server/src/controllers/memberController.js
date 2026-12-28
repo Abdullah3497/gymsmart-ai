@@ -227,6 +227,12 @@ export async function createMemberFromInput(req, body) {
     memberCode,
   });
 
+  // Put the new member in Chatwoot with the AI agent assigned (the gym computer does it).
+  await Member.updateOne(
+    { _id: member._id, gym: req.gymId },
+    { $set: { 'chatwootOnboarding.status': 'pending', 'chatwootOnboarding.nextAttemptAt': new Date() } }
+  );
+
   // Tell the new member they have joined (WhatsApp from the gym computer, email straight away).
   let welcome = null;
   if (shouldNotify(body)) {

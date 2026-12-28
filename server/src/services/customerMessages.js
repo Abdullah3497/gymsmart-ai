@@ -1,7 +1,7 @@
 import { backgroundWorkersEnabled } from '../config/env.js';
 import { CustomerMessage, Gym } from '../models/index.js';
 import { cleanEmailAddress, isMailConfigured, sendMail } from './mailer.js';
-import { addMemberNoticeToChatwoot } from './chatwoot.js';
+import { addMemberNoticeToChatwoot, onboardNewMembersInChatwoot } from './chatwoot.js';
 import { normalizePakistaniWhatsAppNumber, sendWahaText } from './waha.js';
 
 const NOTICE_LABELS = {
@@ -253,6 +253,8 @@ export async function processCustomerMessages({ fetchImpl = fetch, now = new Dat
   let sent = 0;
   let failed = 0;
   try {
+    // New members go into Chatwoot (assigned to the AI agent) before their welcome is posted there.
+    await onboardNewMembersInChatwoot({ fetchImpl, now }).catch(() => 0);
     // A send that never finished (crash, laptop off) might have arrived: fail it, never resend.
     await CustomerMessage.updateMany(
       { channel: 'whatsapp', status: 'sending', sendingAt: { $lte: new Date(now.getTime() - STALE_SENDING_MS) } },

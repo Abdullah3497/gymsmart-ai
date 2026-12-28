@@ -288,7 +288,7 @@ test('queued WhatsApp: hosted copy only queues; failures retry only when WAHA wa
   assert.equal(wahaRequests.length, before);
 });
 
-test('a new member is added to Chatwoot with their welcome message, once', async () => {
+test('a new member is added to Chatwoot, assigned to the AI agent, with their welcome message once', async () => {
   const { token } = await setup();
   // A fake Chatwoot that records requests (no real Chatwoot is contacted).
   const cw = [];
@@ -302,6 +302,8 @@ test('a new member is added to Chatwoot with their welcome message, once', async
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(data));
       };
+      if (url.pathname === '/api/v1/profile') return send({ id: 42 }); // the AI agent's Chatwoot user
+      if (url.pathname.endsWith('/assignments')) return send({ id: 42 });
       if (url.pathname.endsWith('/contacts/search')) return send({ payload: [] });
       if (req.method === 'POST' && url.pathname.endsWith('/contacts')) {
         return send({ payload: { contact: { id: 501, contact_inboxes: [{ inbox: { id: 77 }, source_id: 'src-501' }] } } });
@@ -324,9 +326,15 @@ test('a new member is added to Chatwoot with their welcome message, once', async
         inboxId: '77',
         apiToken: `test-chatwoot-api-token-${randomUUID()}-long-enough`,
         webhookSecret: `test-chatwoot-webhook-secret-${randomUUID()}-long-enough`,
+        aiApiToken: `test-chatwoot-ai-token-${randomUUID()}`,
       },
     });
     assert.equal(configured.status, 200);
+
+    // A member registered before this feature (not queued) is never added to Chatwoot.
+    const { Member } = await import('../src/models/index.js');
+    const old = await request('/members', { method: 'POST', token, body: { fullName: 'Old Member', phone: '0300-5550008', notifyMember: false } });
+    await Member.updateOne({ _id: old.data._id }, { $set: { 'chatwootOnboarding.status': '' } });
 
     const created = await request('/members', { method: 'POST', token, body: { fullName: 'Chatwoot Member', phone: '0300-5550007' } });
     assert.equal(created.status, 201);
@@ -334,7 +342,15 @@ test('a new member is added to Chatwoot with their welcome message, once', async
     assert.deepEqual(await processCustomerMessages(), { sent: 1, failed: 0 });
 
     assert.ok(cw.some((r) => r.method === 'POST' && r.path.endsWith('/contacts') && r.body.name === 'Chatwoot Member'), 'contact created');
+    assert.ok(!cw.some((r) => r.method === 'POST' && r.path.endsWith('/contacts') && r.body.name === 'Old Member'), 'old member never added');
+    const assignIndex = cw.findIndex((r) => r.method === 'POST' && r.path.endsWith('/conversations/901/assignments'));
+    assert.ok(assignIndex >= 0, 'conversation assigned');
+    assert.equal(cw[assignIndex].body.assignee_id, 42, 'assigned to the AI agent');
+    const onboarded = await Member.findById(created.data._id);
+    assert.equal(onboarded.chatwootOnboarding.status, 'done');
+    assert.equal(onboarded.chatwootOnboarding.assignedToAi, true);
     const note = cw.find((r) => r.method === 'POST' && r.path.endsWith('/conversations/901/messages'));
+    assert.ok(cw.indexOf(note) > assignIndex, 'assigned before the welcome is posted');
     assert.equal(note.body.private, true);
     assert.ok(note.body.content.startsWith('Welcome message sent on WhatsApp by GymSmart:'));
     assert.match(note.body.source_id, /^gymsmart-notice:/);
