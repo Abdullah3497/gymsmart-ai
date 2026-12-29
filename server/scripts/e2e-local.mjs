@@ -78,7 +78,7 @@ let apiBase = '';
 const wahaCalls = []; // renewal reminders (the n8n -> WAHA chain)
 const notificationCalls = []; // welcome messages, receipts, renewal confirmations (customer-message worker)
 // Texts of the customer notifications, which the worker sends straight to WAHA (not through n8n).
-const NOTIFICATION_TEXT = /^(Welcome to |Hi .+, we received your payment|Hi .+, your .+ membership has been renewed|Hi .+, your renewal request)/;
+const NOTIFICATION_TEXT = /^(Welcome to |Hi .+, we received your payment|Hi .+, your .+ membership has been renewed|Hi .+, your renewal request|Hi .+,\n\nYour member portal at )/;
 const n8nEvents = [];
 
 const wahaServer = await listen(async (req, res) => {
