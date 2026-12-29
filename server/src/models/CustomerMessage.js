@@ -11,6 +11,8 @@ export const CUSTOMER_MESSAGE_KINDS = [
   'inquiry_customer_reply', // the visitor's email reply, read from the gym's mailbox (incoming)
   'miss_you', // member has not checked in for several days in a row
   'owner_daily_report', // end-of-day summary to the gym owner
+  'portal_access', // member portal sign-in details (password only filled in at send time)
+  'owner_low_stock', // a shop product reached its low-stock level
 ];
 
 /**
@@ -48,6 +50,9 @@ const customerMessageSchema = new mongoose.Schema(
     lastError: { type: String, default: '', maxlength: 120 },
     providerMessageId: { type: String, default: '', maxlength: 256 },
     dedupeKey: { type: String, default: undefined },
+    // Encrypted secret (portal password) that replaces SECRET_MASK in the text only when sending;
+    // removed once the message is sent or has finally failed. The stored text never contains it.
+    secret: { type: String, default: '', select: false },
   },
   { timestamps: true }
 );

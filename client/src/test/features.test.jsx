@@ -107,7 +107,7 @@ describe('attendance override', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
     expect(apiPost.mock.calls[0]).toEqual(['/attendance/check-in', { qrCode: 'GYMSMART:GS-0001' }]);
     expect(apiPost.mock.calls[1]).toEqual(['/attendance/check-in', { qrCode: 'GYMSMART:GS-0001', override: true, overrideReason: 'Paying tomorrow, owner approved' }]);
-  });
+   }, 20000); // the first test loads the page and its charts
 
   it('tells staff to ask the owner when they cannot override', async () => {
     authState = staff({ attendance: true });

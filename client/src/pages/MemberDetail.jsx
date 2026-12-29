@@ -59,7 +59,7 @@ export default function MemberDetail() {
   const [renew, setRenew] = useState(false);
   const [archive, setArchive] = useState(false);
   const [portalModal, setPortalModal] = useState(false);
-  const [portalForm, setPortalForm] = useState({ portalEnabled: true, password: '' });
+  const [portalForm, setPortalForm] = useState({ portalEnabled: true, password: '', sendCredentials: true });
   const [form, setForm] = useState({});
   const [renewForm, setRenewForm] = useState(EMPTY_RENEW);
   const [eligibility, setEligibility] = useState(null);
@@ -83,7 +83,7 @@ export default function MemberDetail() {
       joiningDate: m.joiningDate?.slice(0, 10),
       photoUrl: m.photoUrl || '',
     });
-    setPortalForm({ portalEnabled: Boolean(m.portalEnabled), password: '' });
+    setPortalForm({ portalEnabled: Boolean(m.portalEnabled), password: '', sendCredentials: true });
     setRenewForm({ ...EMPTY_RENEW, planId: m.currentPlan?._id || planList.find((p) => p.isActive)?._id || '' });
     api
       .get(`/members/${id}/eligibility`)
@@ -564,8 +564,9 @@ export default function MemberDetail() {
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await api.post(`/members/${id}/portal-access`, portalForm);
-              toast.success('Member portal access updated');
+              const { data } = await api.post(`/members/${id}/portal-access`, portalForm);
+              const sent = data.notification && ['sent', 'queued'].some((s) => [data.notification.email, data.notification.whatsapp].includes(s));
+              toast.success(sent ? 'Portal access saved · sign-in details sent to the member' : 'Member portal access updated');
               setPortalModal(false);
               load();
             } catch (err) {
@@ -592,6 +593,18 @@ export default function MemberDetail() {
             value={portalForm.password}
             onChange={(e) => setPortalForm({ ...portalForm, password: e.target.value })}
           />
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={portalForm.sendCredentials}
+              onChange={(e) => setPortalForm({ ...portalForm, sendCredentials: e.target.checked })}
+            />
+            <span>
+              Send the sign-in details (link, member ID and this password) to the member by email
+              {member.chatwootOnboarding?.status ? ' and WhatsApp' : ''}
+            </span>
+          </label>
           <Button className="w-full">Save portal settings</Button>
         </form>
       </Modal>

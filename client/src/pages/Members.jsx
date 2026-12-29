@@ -71,7 +71,12 @@ export default function Members() {
     try {
       const { data } = await api.post('/members', { ...form, amountPaid: Number(form.amountPaid) });
       const told = data.welcome && ['sent', 'queued'].some((s) => [data.welcome.email, data.welcome.whatsapp].includes(s));
-      toast.success(told ? 'Member added · welcome message sent' : 'Member added');
+      const portalSent = data.portal && ['sent', 'queued'].some((s) => [data.portal.email, data.portal.whatsapp].includes(s));
+      toast.success(
+        [told ? 'Member added · welcome message sent' : 'Member added', portalSent ? 'portal sign-in details sent' : '']
+          .filter(Boolean)
+          .join(' · ')
+      );
       setOpen(false);
       setForm(emptyForm);
       load();
@@ -206,13 +211,14 @@ export default function Members() {
             />
             <p className="mt-1 text-xs text-slate-500">
               Setting a password enables portal login. The member can sign in with their Member ID, email, or phone.
+              With the welcome message ticked, the sign-in details are sent to them too.
               Existing members can set or reset theirs from their profile’s Portal access button.
             </p>
           </div>
           <div className="sm:col-span-2">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input type="checkbox" checked={form.notifyMember} onChange={(e) => setForm({ ...form, notifyMember: e.target.checked })} />
-              Send a welcome message (WhatsApp and email)
+              Send a welcome message (WhatsApp and email), plus portal sign-in details if a password is set
             </label>
             <Button className="w-full" disabled={busy}>
               {busy ? 'Saving…' : 'Save member'}

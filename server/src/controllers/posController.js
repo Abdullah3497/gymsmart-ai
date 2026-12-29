@@ -5,6 +5,7 @@ import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { escapeRegex } from '../middleware/validate.js';
 import { logActivity } from '../services/activity.js';
+import { alertIfLowStock } from '../services/stockAlerts.js';
 import { isAllowedPaymentMethod, normalizePaymentMethod, PAYMENT_METHODS } from '../services/paymentLedger.js';
 import { endOfDay, startOfDay, startOfMonth, endOfMonth } from '../utils/dates.js';
 
@@ -76,6 +77,7 @@ export const createProduct = asyncHandler(async (req, res) => {
 export const updateProduct = asyncHandler(async (req, res) => {
   const product = await Product.findOne({ _id: req.params.id, gym: req.gymId });
   if (!product) throw new AppError('Product not found', 404);
+  const stockBefore = product.stockQty;
 
   const { name, sku, category, pricePkr, costPkr, stockQty, stockDelta, lowStockThreshold, isActive } =
     req.body || {};
@@ -120,6 +122,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
   if (isActive !== undefined) product.isActive = Boolean(isActive);
 
   await product.save();
+  await alertIfLowStock({ gymId: req.gymId, product, before: stockBefore });
   await logActivity(req.gymId, req.user._id, 'Updated POS product', 'Product', product._id, {
     name: product.name,
     stockQty: product.stockQty,
@@ -269,7 +272,7 @@ export const createSale = asyncHandler(async (req, res) => {
         }
         throw new AppError(`Insufficient stock for ${exists.name} (available: ${exists.stockQty})`, 409);
       }
-      decremented.push({ productId: updated._id, qty });
+      decremented.push({ productId: updated._id, qty, product: updated });
       const lineTotal = Math.round(updated.pricePkr * qty * 100) / 100;
       lineItems.push({
         product: updated._id,
@@ -313,6 +316,9 @@ export const createSale = asyncHandler(async (req, res) => {
       receiptNumber,
       totalPkr: total,
     });
+    for (const { product, qty } of decremented) {
+      await alertIfLowStock({ gymId: req.gymId, product, before: product.stockQty + qty });
+    }
 
     const populated = await PosSale.findById(sale._id)
       .populate('member', 'fullName memberCode phone')

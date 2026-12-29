@@ -10,6 +10,10 @@ const KIND_LABELS = {
   renewal_request_approved: 'Renewal request approved',
   renewal_request_rejected: 'Renewal request declined',
   inquiry_customer_reply: 'Email reply',
+  miss_you: 'We miss you',
+  portal_access: 'Portal sign-in details',
+  owner_daily_report: 'Daily report',
+  owner_low_stock: 'Low-stock alert',
 };
 
 const STATUS_TONES = { sent: 'green', received: 'teal', queued: 'amber', sending: 'amber', failed: 'red', skipped: 'slate' };

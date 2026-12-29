@@ -2,6 +2,13 @@ import { backgroundWorkersEnabled } from '../config/env.js';
 import { CustomerMessage, Gym } from '../models/index.js';
 import { cleanEmailAddress, isMailConfigured, sendMail } from './mailer.js';
 import { addMemberNoticeToChatwoot, onboardNewMembersInChatwoot } from './chatwoot.js';
+import { decryptIntegrationSecret, encryptIntegrationSecret } from '../utils/integrationSecrets.js';
+
+/** Shown in stored texts instead of a password; replaced with the real one only when sending. */
+export const SECRET_MASK = '********';
+function withSecret(text, secret) {
+  return secret ? String(text).replace(SECRET_MASK, secret) : text;
+}
 import { normalizePakistaniWhatsAppNumber, sendWahaText } from './waha.js';
 
 const NOTICE_LABELS = {
@@ -10,6 +17,7 @@ const NOTICE_LABELS = {
   renewal_confirmation: 'Renewal confirmation',
   renewal_request_approved: 'Renewal request approved',
   renewal_request_rejected: 'Renewal request declined',
+  portal_access: 'Member portal sign-in',
 };
 
 /**
@@ -156,15 +164,44 @@ export function renewalRequestMessage({ gym, member, approved, membership, plan,
   };
 }
 
+/** Where members sign in: PUBLIC_APP_URL, else the first non-local CLIENT_ORIGIN, else the live site. */
+export function publicAppUrl(env = process.env) {
+  const candidates = [env.PUBLIC_APP_URL, ...String(env.CLIENT_ORIGIN || '').split(',')]
+    .map((v) => String(v || '').trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return candidates.find((u) => !/localhost|127\.0\.0\.1/.test(u)) || 'https://gymsmart-ai.vercel.app';
+}
+
+/** Member portal sign-in details. The password appears as SECRET_MASK and is filled in when sent. */
+export function portalAccessMessage({ gym, member, env }) {
+  const first = String(member.fullName || '').trim().split(/\s+/)[0] || 'there';
+  const link = `${publicAppUrl(env)}/portal/login?gym=${encodeURIComponent(gym.slug || '')}`;
+  return {
+    subject: `Your member portal at ${gym.name}`,
+    text: [
+      `Hi ${first},`,
+      '',
+      `Your member portal at ${gym.name} is ready. There you can see your membership, payments and attendance, show your check-in QR code and request a renewal.`,
+      '',
+      `Sign in: ${link}`,
+      `Member ID: ${member.memberCode} (your phone number or email also work)`,
+      `Password: ${SECRET_MASK}`,
+      '',
+      'Please change your password after you sign in. Never share it with anyone.',
+    ].join('\n'),
+  };
+}
+
 // ---------------------------------------------------------------- sending
 
-async function sendEmailNow(doc, gymName) {
+async function sendEmailNow(doc, gymName, secret = '') {
   try {
+    const text = withSecret(doc.text, secret);
     await sendMail({
       to: doc.recipient,
       subject: doc.subject || gymName,
-      text: doc.text,
-      html: doc.html || textToHtml(doc.text, gymName),
+      text,
+      html: doc.html || textToHtml(text, gymName),
       fromName: gymName,
     });
     await CustomerMessage.updateOne({ _id: doc._id }, { $set: { status: 'sent', sentAt: new Date(), lastError: '' }, $inc: { attemptCount: 1 } });
@@ -205,6 +242,7 @@ export async function notifyCustomer({
   userId = null,
   dedupeKey = '',
   channels = ['email', 'whatsapp'],
+  secret = '',
 }) {
   const result = { email: 'off', whatsapp: 'off' };
   try {
@@ -223,12 +261,21 @@ export async function notifyCustomer({
         lastError: isMailConfigured() ? '' : 'email_not_configured',
         ...(dedupeKey ? { dedupeKey: `${dedupeKey}:email` } : {}),
       });
-      result.email = !doc ? 'duplicate' : doc.status === 'skipped' ? 'skipped' : await sendEmailNow(doc, gymName);
+      result.email = !doc ? 'duplicate' : doc.status === 'skipped' ? 'skipped' : await sendEmailNow(doc, gymName, secret);
     }
 
     const chatId = phone ? normalizePakistaniWhatsAppNumber(String(phone)) : null;
-    if (channels.includes('whatsapp') && chatId) {
+    let sealed = '';
+    if (secret) {
+      try {
+        sealed = encryptIntegrationSecret(secret);
+      } catch {
+        sealed = ''; // no encryption key: a secret is never queued in readable form
+      }
+    }
+    if (channels.includes('whatsapp') && chatId && (!secret || sealed)) {
       const doc = await createOnce({
+        ...(sealed ? { secret: sealed } : {}),
         ...base,
         channel: 'whatsapp',
         recipient: chatId.replace(/@c\.us$/, ''),
@@ -258,7 +305,7 @@ export async function processCustomerMessages({ fetchImpl = fetch, now = new Dat
     // A send that never finished (crash, laptop off) might have arrived: fail it, never resend.
     await CustomerMessage.updateMany(
       { channel: 'whatsapp', status: 'sending', sendingAt: { $lte: new Date(now.getTime() - STALE_SENDING_MS) } },
-      { $set: { status: 'failed', lastError: 'send_interrupted_unknown' } }
+      { $set: { status: 'failed', lastError: 'send_interrupted_unknown', secret: '' } }
     );
     for (let i = 0; i < 25; i += 1) {
       const doc = await CustomerMessage.findOneAndUpdate(
@@ -268,10 +315,12 @@ export async function processCustomerMessages({ fetchImpl = fetch, now = new Dat
       );
       if (!doc) break;
       try {
-        const providerMessageId = await sendWahaText({ gymId: doc.gym, phone: doc.recipient, text: doc.text, fetchImpl });
+        const sealed = (await CustomerMessage.findById(doc._id).select('+secret').lean())?.secret || '';
+        const text = sealed ? withSecret(doc.text, decryptIntegrationSecret(sealed)) : doc.text;
+        const providerMessageId = await sendWahaText({ gymId: doc.gym, phone: doc.recipient, text, fetchImpl });
         await CustomerMessage.updateOne(
           { _id: doc._id },
-          { $set: { status: 'sent', sentAt: new Date(), lastError: '', providerMessageId: providerMessageId || '' } }
+          { $set: { status: 'sent', sentAt: new Date(), lastError: '', providerMessageId: providerMessageId || '', secret: '' } }
         );
         sent += 1;
         logEvent('info', 'customer_whatsapp_sent', { gymId: String(doc.gym), kind: doc.kind, messageId: String(doc._id) });
@@ -297,6 +346,7 @@ export async function processCustomerMessages({ fetchImpl = fetch, now = new Dat
               status: retry ? 'queued' : 'failed',
               nextAttemptAt: retry ? new Date(Date.now() + RETRY_DELAY_MS * doc.attemptCount) : null,
               lastError: code,
+              ...(retry ? {} : { secret: '' }),
             },
           }
         );

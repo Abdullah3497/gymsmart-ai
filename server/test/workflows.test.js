@@ -551,3 +551,69 @@ test('the owner gets one daily report by email and WhatsApp at the report hour',
   const { Notification } = await import('../src/models/index.js');
   assert.equal(await Notification.countDocuments({ gym: gymId, title: /^Daily report/ }), 1);
 });
+
+test('portal sign-in details are sent with the password filled in only at send time, never stored', async () => {
+  const { token } = await setup();
+  const password = 'Portal-Pass-77';
+  const created = await request('/members', {
+    method: 'POST',
+    token,
+    body: { fullName: 'Portal Member', phone: '0300-5550041', email: 'portal@m.test', portalPassword: password },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.data.portal, { email: 'sent', whatsapp: 'queued' });
+
+  const mail = mails.find((m) => m.to === 'portal@m.test' && /member portal/.test(m.subject));
+  assert.ok(mail.text.includes(`Password: ${password}`), 'the email carries the password');
+  assert.ok(mail.text.includes(`Member ID: ${created.data.memberCode}`));
+  assert.match(mail.text, /Sign in: https?:\/\/[^\s]+\/portal\/login\?gym=/);
+
+  const stored = await CustomerMessage.find({ kind: 'portal_access' }).select('+secret').lean();
+  assert.equal(stored.length, 2);
+  for (const m of stored) {
+    assert.ok(!m.text.includes(password) && m.text.includes('Password: ********'), 'stored text is masked');
+    assert.ok(!String(m.secret || '').includes(password), 'never stored readable');
+  }
+  assert.ok(stored.find((m) => m.channel === 'whatsapp').secret, 'WhatsApp keeps it encrypted until sent');
+
+  await processCustomerMessages();
+  const sentText = wahaRequests.map((r) => r.body.text).find((t) => t.includes('member portal'));
+  assert.ok(sentText.includes(`Password: ${password}`), 'WhatsApp message carries the password');
+  const after = await CustomerMessage.findOne({ kind: 'portal_access', channel: 'whatsapp' }).select('+secret').lean();
+  assert.equal(after.status, 'sent');
+  assert.equal(after.secret, '', 'secret removed after sending');
+
+  // An older record (placeholder phone) gets the details by email only.
+  const { Member } = await import('../src/models/index.js');
+  const old = await request('/members', { method: 'POST', token, body: { fullName: 'Old Portal', phone: '0300-5550042', email: 'old@m.test', notifyMember: false } });
+  await Member.updateOne({ _id: old.data._id }, { $set: { 'chatwootOnboarding.status': '' } });
+  const enabled = await request(`/members/${old.data._id}/portal-access`, { method: 'POST', token, body: { portalEnabled: true, password: 'Another-Pass-88' } });
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(enabled.data.notification, { email: 'sent', whatsapp: 'off' });
+  const quiet = await request(`/members/${old.data._id}/portal-access`, { method: 'POST', token, body: { password: 'Third-Pass-99', sendCredentials: false } });
+  assert.equal(quiet.data.notification, null);
+});
+
+test('a sale that takes a product to its low-stock level alerts the owner once; sold out alerts again', async () => {
+  const { token, gymId } = await setup();
+  const { Notification, Product } = await import('../src/models/index.js');
+  const product = await Product.create({ gym: gymId, name: 'Protein bar', category: 'supplements', pricePkr: 450, stockQty: 7, lowStockThreshold: 5 });
+  const sell = (quantity) => request('/pos/sales', { method: 'POST', token, body: { items: [{ productId: String(product._id), quantity }], paymentMethod: 'cash' } });
+  const titles = async () => (await Notification.find({ gym: gymId, title: /stock/ }).sort({ createdAt: 1 })).map((n) => n.title);
+
+  assert.equal((await sell(1)).status, 201);
+  assert.deepEqual(await titles(), [], '6 left: above the level');
+  await sell(1);
+  assert.deepEqual(await titles(), ['Low stock: Protein bar (5 left)']);
+  await sell(2);
+  assert.deepEqual(await titles(), ['Low stock: Protein bar (5 left)'], 'already low: no repeat');
+  await sell(3);
+  assert.deepEqual(await titles(), ['Low stock: Protein bar (5 left)', 'Out of stock: Protein bar']);
+  assert.equal(mails.filter((m) => /stock: Protein bar/.test(m.subject)).length, 2, 'owner emailed each time');
+  assert.equal(await CustomerMessage.countDocuments({ kind: 'owner_low_stock', channel: 'whatsapp' }), 0, 'never WhatsApp');
+
+  // Restocking then a manual stock reduction alerts again.
+  await request(`/pos/products/${product._id}`, { method: 'PATCH', token, body: { stockQty: 20 } });
+  await request(`/pos/products/${product._id}`, { method: 'PATCH', token, body: { stockDelta: -16 } });
+  assert.equal((await titles()).length, 2, 'same day, same level: deduplicated');
+});

@@ -40,6 +40,7 @@ import { deleteChatwootContactsForMember } from '../services/chatwoot.js';
 import {
   listCustomerMessages,
   notifyCustomer,
+  portalAccessMessage,
   renewalConfirmationMessage,
   welcomeMessage,
 } from '../services/customerMessages.js';
@@ -153,7 +154,7 @@ export const getMember = asyncHandler(async (req, res) => {
 
 export const createMember = asyncHandler(async (req, res) => {
   const populated = await createMemberFromInput(req, req.body || {});
-  res.status(201).json({ ...populated.toJSON(), welcome: populated.$locals.welcome || null });
+  res.status(201).json({ ...populated.toJSON(), welcome: populated.$locals.welcome || null, portal: populated.$locals.portal || null });
 });
 
 /** Create a member (and optionally their first membership) for the signed-in workspace user. */
@@ -251,8 +252,13 @@ export async function createMemberFromInput(req, body) {
     });
   }
 
+  // Portal sign-in details when the member was given a portal password.
+  let portal = null;
+  if (portalPassword && shouldNotify(body)) portal = await sendPortalAccess(req, member, String(portalPassword));
+
   const created = await Member.findById(member._id).populate('currentPlan');
   if (welcome) created.$locals.welcome = welcome;
+  if (portal) created.$locals.portal = portal;
   return created;
 }
 
@@ -445,12 +451,42 @@ export const setPortalAccess = asyncHandler(async (req, res) => {
   await logActivity(req.gymId, req.user._id, 'Updated member portal access', 'Member', member._id, {
     portalEnabled: member.portalEnabled,
   });
+  // Send the sign-in details when a password was set and the portal is on (unless turned off).
+  const notification =
+    member.portalEnabled && password !== undefined && password !== '' && req.body?.sendCredentials !== false
+      ? await sendPortalAccess(req, member, String(password))
+      : null;
   res.json({
     ok: true,
     portalEnabled: member.portalEnabled,
     hasPassword: Boolean(member.portalPasswordHash),
+    notification,
   });
 });
+
+/**
+ * Email (and, for members added since automations existed, WhatsApp) the member's portal sign-in
+ * details. Older records have placeholder phone numbers, so they get email only.
+ */
+async function sendPortalAccess(req, member, password) {
+  const gym = await Gym.findById(req.gymId).select('name slug').lean();
+  const fresh = await Member.findById(member._id).select('chatwootOnboarding portalTokenVersion').lean();
+  const { subject, text } = portalAccessMessage({ gym, member });
+  const isNew = Boolean(fresh?.chatwootOnboarding?.status);
+  return notifyCustomer({
+    gymId: req.gymId,
+    kind: 'portal_access',
+    memberId: member._id,
+    email: member.email,
+    phone: member.phone,
+    subject,
+    text,
+    secret: password,
+    userId: req.user._id,
+    channels: isNew ? ['email', 'whatsapp'] : ['email'],
+    dedupeKey: `portal_access:${member._id}:${fresh?.portalTokenVersion || 0}:${Date.now()}`,
+  });
+}
 
 export const cancelMemberMembership = asyncHandler(async (req, res) => {
   const member = await Member.findOne({ _id: req.params.id, gym: req.gymId });
