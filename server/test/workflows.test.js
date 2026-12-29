@@ -583,13 +583,14 @@ test('portal sign-in details are sent with the password filled in only at send t
   assert.equal(after.status, 'sent');
   assert.equal(after.secret, '', 'secret removed after sending');
 
-  // An older record (placeholder phone) gets the details by email only.
+  // An older record (placeholder phone and email) gets nothing at all.
   const { Member } = await import('../src/models/index.js');
   const old = await request('/members', { method: 'POST', token, body: { fullName: 'Old Portal', phone: '0300-5550042', email: 'old@m.test', notifyMember: false } });
   await Member.updateOne({ _id: old.data._id }, { $set: { 'chatwootOnboarding.status': '' } });
   const enabled = await request(`/members/${old.data._id}/portal-access`, { method: 'POST', token, body: { portalEnabled: true, password: 'Another-Pass-88' } });
   assert.equal(enabled.status, 200);
-  assert.deepEqual(enabled.data.notification, { email: 'sent', whatsapp: 'off' });
+  assert.equal(enabled.data.notification, null);
+  assert.equal(await CustomerMessage.countDocuments({ kind: 'portal_access', member: old.data._id }), 0);
   const quiet = await request(`/members/${old.data._id}/portal-access`, { method: 'POST', token, body: { password: 'Third-Pass-99', sendCredentials: false } });
   assert.equal(quiet.data.notification, null);
 });
@@ -616,4 +617,18 @@ test('a sale that takes a product to its low-stock level alerts the owner once; 
   await request(`/pos/products/${product._id}`, { method: 'PATCH', token, body: { stockQty: 20 } });
   await request(`/pos/products/${product._id}`, { method: 'PATCH', token, body: { stockDelta: -16 } });
   assert.equal((await titles()).length, 2, 'same day, same level: deduplicated');
+});
+
+test('older members (registered before automations) are never messaged automatically', async () => {
+  const { token, plan } = await setup();
+  const { Member } = await import('../src/models/index.js');
+  const old = await request('/members', { method: 'POST', token, body: { fullName: 'Legacy Member', phone: '0300-5550051', email: 'legacy@m.test', planId: String(plan._id), amountPaid: 1000, method: 'cash', notifyMember: false } });
+  await Member.updateOne({ _id: old.data._id }, { $set: { 'chatwootOnboarding.status': '' } });
+  mails = [];
+  const payment = await request('/payments', { method: 'POST', token, body: { memberId: old.data._id, amountPaid: 500, method: 'cash' } });
+  assert.ok([200, 201].includes(payment.status), JSON.stringify(payment.data));
+  const renewed = await request(`/members/${old.data._id}/renew`, { method: 'POST', token, body: { planId: String(plan._id), amountPaid: 3000, method: 'cash' } });
+  assert.ok([200, 201].includes(renewed.status), JSON.stringify(renewed.data));
+  assert.equal(await CustomerMessage.countDocuments({ member: old.data._id }), 0, 'no receipt or renewal message');
+  assert.equal(mails.filter((m) => m.to === 'legacy@m.test').length, 0);
 });

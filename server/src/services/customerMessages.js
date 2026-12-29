@@ -1,5 +1,5 @@
 import { backgroundWorkersEnabled } from '../config/env.js';
-import { CustomerMessage, Gym } from '../models/index.js';
+import { CustomerMessage, Gym, Member } from '../models/index.js';
 import { cleanEmailAddress, isMailConfigured, sendMail } from './mailer.js';
 import { addMemberNoticeToChatwoot, onboardNewMembersInChatwoot } from './chatwoot.js';
 import { decryptIntegrationSecret, encryptIntegrationSecret } from '../utils/integrationSecrets.js';
@@ -246,6 +246,12 @@ export async function notifyCustomer({
 }) {
   const result = { email: 'off', whatsapp: 'off' };
   try {
+    // Members registered before automations existed have placeholder phones and emails: they are
+    // never messaged automatically (receipts, renewals, portal details, reminders...).
+    if (memberId) {
+      const target = await Member.findOne({ _id: memberId, gym: gymId }).select('chatwootOnboarding').lean();
+      if (!target?.chatwootOnboarding?.status) return result;
+    }
     const gym = await Gym.findById(gymId).select('name').lean();
     const gymName = gym?.name || 'Your gym';
     const base = { gym: gymId, member: memberId, inquiry: inquiryId, kind, subject, text, author, createdBy: userId };

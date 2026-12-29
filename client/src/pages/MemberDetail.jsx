@@ -593,18 +593,21 @@ export default function MemberDetail() {
             value={portalForm.password}
             onChange={(e) => setPortalForm({ ...portalForm, password: e.target.value })}
           />
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={portalForm.sendCredentials}
-              onChange={(e) => setPortalForm({ ...portalForm, sendCredentials: e.target.checked })}
-            />
-            <span>
-              Send the sign-in details (link, member ID and this password) to the member by email
-              {member.chatwootOnboarding?.status ? ' and WhatsApp' : ''}
-            </span>
-          </label>
+          {member.chatwootOnboarding?.status ? (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={portalForm.sendCredentials}
+                onChange={(e) => setPortalForm({ ...portalForm, sendCredentials: e.target.checked })}
+              />
+              <span>Send the sign-in details (link, member ID and this password) to the member by email and WhatsApp</span>
+            </label>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Sign-in details are sent automatically only to members added recently. Give this member their password in person.
+            </p>
+          )}
           <Button className="w-full">Save portal settings</Button>
         </form>
       </Modal>

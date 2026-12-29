@@ -465,14 +465,14 @@ export const setPortalAccess = asyncHandler(async (req, res) => {
 });
 
 /**
- * Email (and, for members added since automations existed, WhatsApp) the member's portal sign-in
- * details. Older records have placeholder phone numbers, so they get email only.
+ * Email and WhatsApp the member's portal sign-in details: only members added since automations
+ * existed. Older records (placeholder phone numbers and emails) never get anything.
  */
 async function sendPortalAccess(req, member, password) {
   const gym = await Gym.findById(req.gymId).select('name slug').lean();
   const fresh = await Member.findById(member._id).select('chatwootOnboarding portalTokenVersion').lean();
   const { subject, text } = portalAccessMessage({ gym, member });
-  const isNew = Boolean(fresh?.chatwootOnboarding?.status);
+  if (!fresh?.chatwootOnboarding?.status) return null; // older member: nothing is sent
   return notifyCustomer({
     gymId: req.gymId,
     kind: 'portal_access',
@@ -483,7 +483,6 @@ async function sendPortalAccess(req, member, password) {
     text,
     secret: password,
     userId: req.user._id,
-    channels: isNew ? ['email', 'whatsapp'] : ['email'],
     dedupeKey: `portal_access:${member._id}:${fresh?.portalTokenVersion || 0}:${Date.now()}`,
   });
 }
