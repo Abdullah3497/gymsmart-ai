@@ -26,6 +26,7 @@ const Insights = lazy(() => import('./pages/Insights.jsx'));
 const Reports = lazy(() => import('./pages/Reports.jsx'));
 const Staff = lazy(() => import('./pages/Staff.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
+const Exercises = lazy(() => import('./pages/Exercises.jsx'));
 
 function PageFallback() {
   return (
@@ -168,6 +169,7 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="exercises" element={<Exercises />} />
         <Route path="settings" element={<Settings />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

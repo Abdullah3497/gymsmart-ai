@@ -13,11 +13,13 @@ import {
   User,
   Wallet,
   Dumbbell,
+  BookOpen,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import portalApi from '../api/portalClient.js';
 import ReceiptModal from '../components/ReceiptModal.jsx';
 import PortalErrorBoundary from '../components/PortalErrorBoundary.jsx';
+import ExerciseLibrary from '../components/ExerciseLibrary.jsx';
 
 const SESSION_TONES = { scheduled: 'teal', completed: 'green', missed: 'red', cancelled: 'slate' };
 const sessionWhen = (value) =>
@@ -118,6 +120,7 @@ const TABS = [
   { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'renew', label: 'Renew', icon: RefreshCw },
+  { id: 'exercises', label: 'Exercises', icon: BookOpen },
   { id: 'profile', label: 'Profile', icon: User },
 ];
 
@@ -640,6 +643,8 @@ function PortalDashboardContent() {
             </Card>
           </div>
         )}
+
+        {tab === 'exercises' && <ExerciseLibrary />}
 
         {tab === 'profile' && (
           <div className="grid gap-6 md:grid-cols-2">
